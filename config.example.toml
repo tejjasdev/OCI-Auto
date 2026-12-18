@@ -1,0 +1,52 @@
+# =====================================================================================
+#  a1hunter configuration  --  the ONE file you edit.   cp config.example.toml config.toml
+#  No secrets belong here (no keys, no tokens). The OCI API key stays in ~/.oci/.
+#  Unknown keys are rejected on purpose, so typos cannot silently change behaviour.
+# =====================================================================================
+
+[oci]
+auth        = "config_file"        # "config_file" (laptop/Docker) or "instance_principal" (on an OCI VM, see IAM_POLICY_GUIDE.md)
+config_file = "~/.oci/config"
+profile     = "DEFAULT"
+tenancy_ocid = ""                  # optional for config_file; REQUIRED for instance_principal
+
+[target]                           # what to build
+display_name   = "my-a1-server"
+compartment_id = ""                # REQUIRED. Compartment where the instance will be created.
+shape          = "VM.Standard.A1.Flex"   # only this shape is supported
+ocpus          = 2
+memory_gb      = 12
+boot_volume_gb = 140               # the boot volume of THIS VM; not an extra disk
+home_region_only = true            # must stay true
+image_id         = ""              # optional: pin an aarch64 platform image OCID
+image_os         = "Canonical Ubuntu"
+image_os_version = "24.04"
+ssh_public_key_file = "~/.ssh/id_ed25519.pub"     # PUBLIC key only
+availability_domains = []          # empty = all ADs of the home region (round-robin)
+
+[network]                          # the tool REUSES an existing subnet. It never creates or edits network resources.
+subnet_id        = ""              # REQUIRED
+assign_public_ip = false           # true needs public_ip_cost_ack + ssh_source_cidr
+public_ip_cost_ack = false         # set true only AFTER you checked Oracle's current public-IP pricing/eligibility
+ssh_source_cidr  = ""              # your trusted IP/CIDR, e.g. "203.0.113.7/32". Never guessed. 0.0.0.0/0 is rejected.
+nsg_ids          = []
+
+[entitlement]                      # YOU verify these in the OCI Console; the tool cannot know your plan reliably.
+account_type       = "unknown"     # always_free | payg | trial | unknown   (unknown = tool refuses to launch)
+a1_ocpu_limit      = 2             # Oracle's sources conflict (2 OCPU/12 GB vs older 4/24). Use what YOUR tenancy shows.
+a1_memory_gb_limit = 12
+storage_gb_limit   = 200           # combined boot + block volume allowance in the home region
+acknowledged       = false         # set true once you checked the three numbers above
+accepted_uninspectable = []        # compartment OCIDs you KNOW hold no A1/volumes but cannot be inspected
+
+[watch]
+capacity_poll_interval_seconds = 300    # floor 300: lower values are rejected
+throttle_cooldown_seconds      = 1800   # floor 1800: lower values are rejected
+jitter_max_seconds             = 30     # positive-only jitter added to the interval
+max_report_age_seconds         = 120
+strict_config_echo             = true   # require the report to echo OCPU/RAM (see README "Config echo")
+launch_min_gap_seconds         = 900    # minimum time between two launch attempts
+max_launch_attempts_per_day    = 3
+
+[paths]
+state_dir = "~/.local/state/oci-a1-hunter"

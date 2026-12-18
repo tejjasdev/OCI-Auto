@@ -1,0 +1,28 @@
+# Risk register
+
+L = likelihood, I = impact (H/M/L). "Residual" is what remains after the mitigation.
+
+| # | Risk | L | I | Mitigation in this tool | Residual |
+|---|---|---|---|---|---|
+| R1 | Hidden SDK retries multiply requests | M | H | `NoneRetryStrategy` at call/client/global layer; real-HTTP request-count test with a control | env/other layers in future SDKs — pinned SDK, re-verify before bumping |
+| R2 | 429 ignored or cooldown lost on restart | M | H | single `ApiGate`; persisted ≥1800 s deadline; `Retry-After` honoured; no health checks | none known |
+| R3 | Clock set back/forward shortens cooldown | L | M | monotonic drift correction in-process; rollback detection across restarts; report age from `Date` header | forward jump while the tool is **off** is undetectable |
+| R4 | Duplicate instances | L | H | intent + token persisted *before* sending; ambiguous ⇒ stop; token never reused; tag `intent-id`; one-shot disarm on success | human error in `resolve --not-created` (typed phrase required) |
+| R5 | Exceeding free A1/storage allowance ⇒ bills or A1 disabled | M | H | budget + storage math over **all** compartments; stopped/terminating counted; orphan volumes counted; Limits API cross-check; exact shortfall; no auto-shrink | allowance numbers are *yours* — wrong declaration ⇒ wrong math |
+| R6 | Oracle's allowance rules conflict/changing | H | H | not hardcoded; `account_type=unknown` blocks; re-check at launch | you must verify in the Console |
+| R7 | Public IP / networking cost | M | M | default no public IP; `public_ip_cost_ack`; no NAT/reserved IP creation | pricing not verified by me |
+| R8 | Idle reclamation deletes/stops the VM | M | M | documented; no fake load by design | real risk of an unused VM |
+| R9 | `AVAILABLE` is not a reservation | H | L | launch failure is classified as definite (out of capacity) and retried only after a new report, min gap, daily cap | may never win |
+| R10 | Live response differs from SDK model (e.g. no config echo) | M | M | strict validator pauses after 3 unusable reports; `check` prints raw fields; relaxation is explicit | **never tested live** |
+| R11 | Second watcher on another machine | M | H | local lock only; documented | not preventable by this tool |
+| R12 | State corruption / accidental reset | L | H | atomic writes; refuse on corruption; `state-reset` archives, disarms, cooldown, paused | |
+| R13 | Credential exposure | L | H | no secrets in config; key perms check; public-key-only SSH field; no key material in code/logs/images | local machine compromise |
+| R14 | Supply-chain compromise | L | H | one pinned runtime dep (+ lock); `pip-audit` clean on 2026-12-18 | transitive deps unchecked for malice |
+| R15 | Uncertain launch outcome | M | H | stop, persist, instructions, tag lookup, typed resolution | manual work |
+| R16 | Over-broad IAM | M | H | dedicated user/group, scoped statements; watch-only needs no launch permission | `manage instances` includes delete (R20) |
+| R17 | Stopped A1 instances treated wrongly | M | M | assumed to **count** (conservative) | may refuse a launch that Oracle would allow — block message shows numbers |
+| R18 | Revalidation delay loses a short capacity window | M | L | accepted trade-off for safety | slower than blind launchers |
+| R19 | Docker/Windows paths wrong | M | L | marked untested | |
+| R20 | Compromised tool/credentials can delete instances (IAM verb limits) | L | H | no delete code (AST test); optional `request.permission` hardening | IAM verbs cannot exclude delete |
+| R21 | Plan approved, world changes before launch | M | M | plan hash + full revalidation; mismatch ⇒ pause | |
+| R22 | Tool misreports as success | L | M | success only when `get_instance` = `RUNNING` and VNIC read; else pause | |

@@ -1,0 +1,64 @@
+########################################################################
+# EXAMPLE 1 - clean account
+########################################################################
+========================================================================
+PLAN (read-only; nothing has been created)
+========================================================================
+Region / home region   : ap-mumbai-1 / ap-mumbai-1
+Availability domains   : AD-1  (checked round-robin, one request per interval)
+Shape / size           : VM.Standard.A1.Flex  2 OCPU / 12 GB RAM
+Boot volume            : 140 GB (NOT an extra data disk)
+Image                  : Canonical-Ubuntu-24.04-aarch64-2026.01.01
+Instance compartment   : ocid1.compartment.oc1..target
+Subnet                 : s (ocid1.subnet.oc1..sub)
+Public IP              : no
+SSH source CIDR        : -
+A1 in use              : 0 OCPU / 0 GB  in 0 instance(s)
+Declared allowance     : 2 OCPU / 12 GB / 200 GB storage  [always_free, acknowledged=True]
+Storage in use         : 0 boot + 0 block = 0 GB
+Compartments inspected : 1   not inspectable: 0
+Running on OCI host    : no / unknown
+
+[WARN] idle_reclamation: Oracle may reclaim idle Always Free instances (7 days of CPU p95, network and A1 memory all under the documented threshold, currently 20%). This tool never fakes load. Use the VPS for real work or accept the risk.
+[INFO] private_only: assign_public_ip=false: the VM will have no internet-reachable address.
+        -> Plan how you will reach it (OCI Bastion, VPN, or another host in the VCN). See NETWORK_SETUP.md.
+[INFO] always_free_overage: On Always Free tenancies Oracle states that exceeding the A1 allowance disables ALL A1 instances (later deleted). The budget check above exists to prevent that.
+[INFO] no_reservation: A capacity report is a point-in-time signal, not a reservation. The launch can still fail.
+
+PLAN HASH: 24c24167aaf7e6b5
+STATUS   : READY - review everything above. Approve with:  watch --arm-launch --approve-plan-hash 24c24167aaf7e6b5
+
+########################################################################
+# EXAMPLE 2 - existing 1 OCPU A1 + 100 GB of volumes (blocked, exact shortfall shown)
+########################################################################
+========================================================================
+PLAN (read-only; nothing has been created)
+========================================================================
+Region / home region   : ap-mumbai-1 / ap-mumbai-1
+Availability domains   : AD-1  (checked round-robin, one request per interval)
+Shape / size           : VM.Standard.A1.Flex  2 OCPU / 12 GB RAM
+Boot volume            : 140 GB (NOT an extra data disk)
+Image                  : Canonical-Ubuntu-24.04-aarch64-2026.01.01
+Instance compartment   : ocid1.compartment.oc1..target
+Subnet                 : s (ocid1.subnet.oc1..sub)
+Public IP              : no
+SSH source CIDR        : -
+A1 in use              : 1 OCPU / 6 GB  in 1 instance(s)
+Declared allowance     : 2 OCPU / 12 GB / 200 GB storage  [always_free, acknowledged=True]
+Storage in use         : 100 boot + 0 block = 100 GB
+Compartments inspected : 1   not inspectable: 0
+Running on OCI host    : no / unknown
+
+[BLOCK] a1_over_allowance: A1 would exceed your declared allowance: in use 1 OCPU / 6 GB, allowance 2 / 12, requested 2 / 12 (shortfall 1 OCPU, 6 GB)
+        -> Not changed automatically. Free allowance yourself or lower the target; this tool never stops/resizes/deletes instances.
+[BLOCK] storage_over_allowance: storage would exceed the allowance: in use 100 GB (boot 100 + block 0), allowance 200 GB, requested 140 GB (shortfall 40 GB)
+        -> The boot volume size is NOT reduced automatically. Free storage yourself or change boot_volume_gb.
+[WARN] idle_reclamation: Oracle may reclaim idle Always Free instances (7 days of CPU p95, network and A1 memory all under the documented threshold, currently 20%). This tool never fakes load. Use the VPS for real work or accept the risk.
+[INFO] private_only: assign_public_ip=false: the VM will have no internet-reachable address.
+        -> Plan how you will reach it (OCI Bastion, VPN, or another host in the VCN). See NETWORK_SETUP.md.
+[INFO] always_free_overage: On Always Free tenancies Oracle states that exceeding the A1 allowance disables ALL A1 instances (later deleted). The budget check above exists to prevent that.
+[INFO] no_reservation: A capacity report is a point-in-time signal, not a reservation. The launch can still fail.
+
+PLAN HASH: 24c24167aaf7e6b5
+STATUS   : BLOCKED - fix the [BLOCK] items above, then run 'plan' again
+

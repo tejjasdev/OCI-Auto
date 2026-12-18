@@ -1,0 +1,51 @@
+# systemd unit for a1hunter.  WATCH-ONLY by default (it never provisions unless you edit ExecStart).
+#
+# Install (as root), after you have run 'plan' successfully as the a1hunter user:
+#   useradd --system --create-home --home-dir /var/lib/a1hunter --shell /usr/sbin/nologin a1hunter
+#   install -d -o a1hunter -g a1hunter -m 700 /var/lib/a1hunter/.oci     # put config + API key here (chmod 600 key)
+#   install -d -m 755 /opt/a1hunter && python3 -m venv /opt/a1hunter/.venv && /opt/a1hunter/.venv/bin/pip install -r requirements.lock . 
+#   install -d -m 750 -o root -g a1hunter /etc/a1hunter && cp config.toml /etc/a1hunter/config.toml   # state_dir = "/var/lib/a1hunter/state"
+#   cp deploy/a1hunter.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now a1hunter
+#
+# To allow ONE logical launch, change ExecStart to:
+#   ExecStart=/opt/a1hunter/.venv/bin/a1hunter watch --arm-launch --approve-plan-hash <hash printed by 'plan'>
+# Exit codes: 3 = paused for a manual action, 1/2 = config/auth error. These deliberately do NOT auto-restart.
+[Unit]
+Description=OCI A1 capacity watcher (a1hunter)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=3600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=a1hunter
+Group=a1hunter
+Environment=A1HUNTER_CONFIG=/etc/a1hunter/config.toml
+Environment=HOME=/var/lib/a1hunter
+ExecStart=/opt/a1hunter/.venv/bin/a1hunter watch
+Restart=on-failure
+RestartSec=300
+RestartPreventExitStatus=1 2 3
+UMask=0077
+# --- hardening ---
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/a1hunter
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
