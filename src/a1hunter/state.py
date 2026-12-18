@@ -46,7 +46,8 @@ def default_state() -> dict:
 
 
 class Store:
-    def __init__(self, directory: Path, clock: Clock | None = None):
+    def __init__(self, directory: Path, clock: Clock | None = None, readonly: bool = False):
+        self.readonly = readonly        # read-only views (status/stop/doctor --offline) must never write state
         self.dir = Path(directory)
         self.clock = clock or Clock()
         self.path = self.dir / "state.json"
@@ -78,6 +79,33 @@ class Store:
             os.close(self._lock_fd)
             self._lock_fd = None
 
+    def lock_is_held(self) -> bool:
+        """True only if some live process really holds the lock (a stale pid in the file proves nothing)."""
+        p = self.dir / "watcher.lock"
+        if not p.exists():
+            return False
+        try:
+            fd = os.open(p, os.O_RDWR)
+        except OSError:
+            return False
+        try:
+            try:
+                import fcntl
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(fd, fcntl.LOCK_UN)
+                return False
+            except ImportError:  # Windows (untested path)
+                import msvcrt
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                return False
+            except OSError:
+                return True
+        except OSError:
+            return True
+        finally:
+            os.close(fd)
+
     def locked_pid(self) -> int | None:
         try:
             return int((self.dir / "watcher.lock").read_text().strip())
@@ -86,14 +114,27 @@ class Store:
 
     # ---- persistence ------------------------------------------------------------------------
     def _ensure_dir(self) -> None:
+        if self.readonly:
+            return
         self.dir.mkdir(parents=True, exist_ok=True)
         os.chmod(self.dir, 0o700)
+
+    # ---- cross-process requests (another process cannot edit a running watcher's memory) ---------
+    def flag_path(self, name: str) -> Path:
+        return self.dir / f"{name}.flag"
+
+    def consume_flag(self, name: str) -> bool:
+        try:
+            self.flag_path(name).unlink()
+            return True
+        except FileNotFoundError:
+            return False
 
     def load(self) -> dict:
         self._ensure_dir()
         if not self.path.exists():
             self.s = default_state()
-            self.save()
+            self.save()          # no-op in read-only mode
             return self.s
         try:
             data = json.loads(self.path.read_text())
@@ -114,6 +155,8 @@ class Store:
         return self.s
 
     def save(self) -> None:
+        if self.readonly:
+            return
         self._ensure_dir()
         fd, tmp = tempfile.mkstemp(dir=self.dir, prefix=".state.", suffix=".tmp")
         try:
@@ -143,6 +186,8 @@ class Store:
 
     def observe(self) -> None:
         """Call before any decision based on time. Corrects deadlines for clock changes."""
+        if self.readonly:
+            return
         w, m = self.clock.wall(), self.clock.mono()
         changed = False
         if self._prev is None:
@@ -195,8 +240,8 @@ class Store:
         self.s["pause"] = None
         self.save()
 
-    def arm(self, plan_hash: str) -> None:
-        self.s["armed"] = {"plan_hash": plan_hash, "at": self.clock.wall()}
+    def arm(self, plan_hash: str, image_id: str | None = None) -> None:
+        self.s["armed"] = {"plan_hash": plan_hash, "image_id": image_id, "at": self.clock.wall()}
         self.save()
 
     def disarm(self) -> None:

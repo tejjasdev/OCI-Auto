@@ -15,10 +15,12 @@ from .state import Store
 
 M = oci.core.models
 TRACK_INTERVAL, TRACK_POLLS = 60, 30            # <= 30 get_instance calls after a successful launch
+TRANSIENT_HTTP = {404, 408, 500, 502, 503, 504}  # 404 can appear briefly right after a launch (eventual consistency)
 
 
 class Outcome(str, enum.Enum):
     SUCCESS = "success"
+    SUBMITTED = "submitted"          # accepted by OCI but not confirmed RUNNING (tracking paused or interrupted)
     NO_CAPACITY = "no_capacity"      # definite: nothing was created
     REJECTED = "rejected"            # definite 4xx: auth/permission/limit/bad request. STOP.
     THROTTLED = "throttled"          # 429: rejected before processing; verify then continue
@@ -85,35 +87,41 @@ class Launcher:
             return None
         if self.store.cooldown_remaining() > 0:
             return None
-        # ---- limited final revalidation (re-reads inventory, image, network) -------------------
-        disc = planner.discover(self.s, self.c, self.gate)   # Throttled/CooldownActive propagate to the watcher
+        # ---- final revalidation: re-reads inventory, the APPROVED image, network (Throttled/CooldownActive propagate) ----
+        approved = self.store.s["armed"]
+        disc = planner.discover(self.s, self.c, self.gate, image_id=approved.get("image_id"))
         plan = planner.make_plan(self.s, disc)
-        approved = self.store.s["armed"]["plan_hash"]
-        if plan.blocked or plan.plan_hash != approved:
+        if plan.blocked or plan.plan_hash != approved["plan_hash"]:
             reasons = [f"{i[1]}: {i[2]}" for i in plan.issues if i[0] == "BLOCK"] or \
-                      [f"plan changed since approval ({approved} -> {plan.plan_hash})"]
+                      [f"plan changed since approval ({approved['plan_hash']} -> {plan.plan_hash})"]
             self.store.pause("final revalidation failed; nothing was launched", reasons + ["Run 'plan', review, then re-arm."])
             self.log("PAUSED: final revalidation failed")
             return None
         if ad not in disc["ads"]:
             return None
-        # ---- persist intent BEFORE sending ----------------------------------------------------
-        intent = {"id": uuid.uuid4().hex, "token": uuid.uuid4().hex, "ad": ad, "plan_hash": plan.plan_hash,
-                  "created_at": self.store.clock.wall(),
+        if self.store.consume_flag("disarm"):           # 'a1hunter disarm' from another terminal
+            self.store.disarm()
+            self.log("disarm requested: launch cancelled before anything was sent")
+            return None
+        # ---- build the request BEFORE persisting intent (a bug here must not leave a phantom 'uncertain' launch) ----
+        intent_id, token = uuid.uuid4().hex, uuid.uuid4().hex
+        details = build_details(self.s, disc, ad, intent_id)
+        now = self.store.clock.wall()
+        intent = {"id": intent_id, "token": token, "ad": ad, "plan_hash": plan.plan_hash, "created_at": now,
                   "config": {"shape": self.s.target.shape, "ocpus": self.s.target.ocpus,
                              "memory_gb": self.s.target.memory_gb, "boot_gb": self.s.target.boot_volume_gb,
-                             "image_id": disc["image"]["id"], "subnet_id": self.s.network.subnet_id,
+                             "image_id": disc["image"]["id"], "image_os": disc["image"]["os"], "subnet_id": self.s.network.subnet_id,
                              "compartment_id": self.s.target.compartment_id, "name": self.s.target.display_name}}
         L = self.store.s["launch"]
-        L.update(state="intent", intent=intent, request_ids=[], instance_id=None, work_request_id=None)
-        L["attempts"] = L["attempts"] + [self.store.clock.wall()]
-        self.store.save()
-        details = build_details(self.s, disc, ad, intent["id"])
+        L.update(state="intent", intent=intent, request_ids=[], instance_id=None, work_request_id=None, last_error=None)
+        L["attempts"] = [t for t in L["attempts"] if t >= now - 86400] + [now]       # trimmed: never grows without bound
+        self.store.save()                                                              # <- intent + token are on disk BEFORE the call
         try:
             resp = self.gate.call("compute.launch_instance", self.c.compute.launch_instance, details,
-                                  opc_retry_token=intent["token"])
+                                  opc_retry_token=token)
         except CooldownActive:                     # nothing was sent
             L.update(state="none")
+            L["attempts"].pop()
             self.store.save()
             return None
         except BaseException as e:
@@ -123,7 +131,7 @@ class Launcher:
         self.store.save()
         self.log(f"launch accepted: instance {resp.data.id} is {resp.data.lifecycle_state}")
         self.track()
-        return Outcome.SUCCESS
+        return Outcome.SUCCESS if L["state"] == "succeeded" else Outcome.SUBMITTED
 
     def _after_error(self, e: BaseException) -> Outcome:
         out = classify_launch_error(e)
@@ -162,6 +170,13 @@ class Launcher:
              "If it does NOT:    a1hunter resolve --not-created   (you will be asked to type a confirmation)",
              "The retry token (see state.json) expires after ~24h and may be invalidated sooner; the tool will NOT reuse it."])
 
+    def _ssh_hint(self, public_ip: str | None) -> str | None:
+        if not public_ip:
+            return None
+        os_name = ((self.store.s["launch"].get("intent") or {}).get("config") or {}).get("image_os", "").lower()
+        user = "ubuntu" if "ubuntu" in os_name else "opc" if "oracle" in os_name else "<user>"
+        return f"ssh -i <your-private-key> {user}@{public_ip}"
+
     # ---- verification & tracking ------------------------------------------------------------
     def find_tagged(self, intent_id: str):
         items = self.gate.paged("compute.list_instances", self.c.compute.list_instances,
@@ -183,18 +198,36 @@ class Launcher:
         return False
 
     def track(self) -> None:
+        """Poll get_instance until RUNNING. Transient errors (404 right after launch, 5xx, network) just cost one poll."""
         L = self.store.s["launch"]
         iid, clock = L["instance_id"], self.store.clock
+        last = None
         for _ in range(TRACK_POLLS):
-            inst = self.gate.call("compute.get_instance", self.c.compute.get_instance, iid).data
-            state = inst.lifecycle_state
-            if state == "RUNNING":
+            try:
+                inst = self.gate.call("compute.get_instance", self.c.compute.get_instance, iid).data
+            except (Throttled, CooldownActive):
+                raise                                   # state stays 'submitted'; the watcher resumes tracking after the cooldown
+            except oci.exceptions.ServiceError as e:
+                if e.status not in TRANSIENT_HTTP:
+                    self.store.pause(f"instance {iid} WAS launched but tracking failed: HTTP {e.status} {e.code}",
+                                     ["Check the Console. The tool will NOT launch again."])
+                    return
+                last = f"HTTP {e.status} {e.code}"
+                clock.sleep(TRACK_INTERVAL)
+                continue
+            except OSError as e:                        # includes the SDK's RequestException / ConnectTimeout
+                last = type(e).__name__
+                clock.sleep(TRACK_INTERVAL)
+                continue
+            last = inst.lifecycle_state
+            if last == "RUNNING":
                 return self._succeed(inst)
-            if state in ("TERMINATING", "TERMINATED", "STOPPING", "STOPPED"):
-                self.store.pause(f"instance {iid} is {state} right after launch", ["Inspect it in the Console. The tool will not relaunch."])
+            if last in ("TERMINATING", "TERMINATED", "STOPPING", "STOPPED"):
+                self.store.pause(f"instance {iid} is {last} right after launch", ["Inspect it in the Console. The tool will not relaunch."])
                 return
             clock.sleep(TRACK_INTERVAL)
-        self.store.pause(f"instance {iid} still not RUNNING after {TRACK_POLLS} checks", ["Check the Console / work request. The tool will not relaunch."])
+        self.store.pause(f"instance {iid} was launched but is not confirmed RUNNING after {TRACK_POLLS} checks (last: {last})",
+                         ["Check the Console / work request. The tool will NOT launch again."])
 
     def _succeed(self, inst) -> None:
         att = self.gate.paged("compute.list_vnic_attachments", self.c.compute.list_vnic_attachments,
@@ -205,7 +238,10 @@ class Launcher:
             priv, pub = v.private_ip, v.public_ip
         info = {"instance_id": inst.id, "name": inst.display_name, "ad": inst.availability_domain, "state": inst.lifecycle_state,
                 "shape": inst.shape, "ocpus": inst.shape_config.ocpus, "memory_gb": inst.shape_config.memory_in_gbs,
-                "private_ip": priv, "public_ip": pub, "time": self.store.clock.wall()}
+                "private_ip": priv, "public_ip": pub, "time": self.store.clock.wall(),
+                "ssh_hint": self._ssh_hint(pub),
+                "matches_request": float(inst.shape_config.ocpus) == float(self.s.target.ocpus)
+                and float(inst.shape_config.memory_in_gbs) == float(self.s.target.memory_gb)}
         L = self.store.s["launch"]
         L["state"] = "succeeded"
         self.store.s["success"] = info

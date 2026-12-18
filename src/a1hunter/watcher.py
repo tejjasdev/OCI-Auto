@@ -39,12 +39,33 @@ class Watcher:
         return EXIT_PAUSED
 
     def run(self, max_requests: int | None = None) -> int:
+        """Any unexpected error pauses (and disarms) instead of crashing or retrying blindly."""
+        try:
+            return self._run(max_requests)
+        except (Throttled, CooldownActive):
+            raise
+        except Exception as e:  # noqa: BLE001 - deliberate catch-all: unknown error => stop safely
+            msg = f"unexpected {type(e).__name__}: {str(e)[:200]}"
+            self.log(f"PAUSED: {msg}")
+            try:
+                self.store.pause(msg, ["Read watch.log, fix the cause, then 'resume --ack-manual-action'. If a launch was in flight it is treated as UNCERTAIN."])
+            except Exception:  # noqa: BLE001 - even saving failed (disk full?)
+                self.log("could not persist the pause; state on disk is unchanged")
+            return EXIT_PAUSED
+
+    def _run(self, max_requests: int | None = None) -> int:
         w = self.s.watch
         sent = 0
+        if not self.disc.get("ads"):
+            return self._pause("no availability domain can be used (check [target] availability_domains and the subnet's AD)",
+                               ["Run 'plan' and fix the [BLOCK] items."])
         if self.store.s["launch"]["state"] == "intent":          # crashed between persisting intent and hearing back
             self.launcher.pause_uncertain("the previous process stopped while a launch request was in flight")
         while not self.stop:
             self.store.observe()
+            if self.store.consume_flag("disarm"):          # 'a1hunter disarm' from another terminal
+                self.store.disarm()
+                self.log("disarm requested: launch is now DISARMED (watching continues)")
             st = self.store.s
             if st["pause"]:
                 self.log(f"PAUSED (manual action needed): {st['pause']['reason']}")
@@ -103,7 +124,7 @@ class Watcher:
                     if self._transient(f"HTTP {e.status}"):
                         return self._pause("repeated server errors from the capacity report API", ["Wait, check Oracle status, then 'resume'."])
                     continue
-                kind = {401: "authentication failed", 403: "not authorized", 404: "not authorized or not found"}.get(e.status, f"request rejected (HTTP {e.status})")
+                kind = {401: "authentication failed (wrong key/profile, or your system clock is off by more than ~5 minutes)", 403: "not authorized", 404: "not authorized or not found"}.get(e.status, f"request rejected (HTTP {e.status})")
                 return self._pause(f"capacity report: {kind} [{e.code}] (call: {LAST_LABEL['v']})",
                                    ["Check ~/.oci/config, the key, and IAM policy 'manage compute-capacity-reports' (see IAM_POLICY_GUIDE.md).", "Then 'resume'."])
             except (requests.exceptions.RequestException, OSError) as e:

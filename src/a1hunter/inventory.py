@@ -15,7 +15,7 @@ import oci
 from .config import A1_SHAPE
 from .gate import ApiGate
 
-DENIED = {401, 403, 404}      # 404 == "does not exist OR you may not see it" in OCI
+DENIED = {403, 404}      # 404 == "does not exist OR you may not see it" in OCI. 401 (bad credentials) is NOT a per-compartment fact
 
 
 @dataclass

@@ -52,7 +52,8 @@ def _image_ok(img, boot_gb: int) -> list[str]:
     return bad
 
 
-def discover(settings: Settings, clients, gate: ApiGate) -> dict:
+def discover(settings: Settings, clients, gate: ApiGate, image_id: str | None = None) -> dict:
+    """`image_id` pins the image approved earlier, so a newer platform image never invalidates an approval."""
     t, n, clock = settings.target, settings.network, gate.store.clock
     d: dict = {"created_at": clock.wall(), "region": clients.region, "tenancy": clients.tenancy, "issues": []}
     add = lambda *i: d["issues"].append(list(i))  # noqa: E731
@@ -75,7 +76,7 @@ def discover(settings: Settings, clients, gate: ApiGate) -> dict:
         add(BLOCK, "bad_ad", f"availability_domains not found in {clients.region}: {unknown}", f"Valid names: {ads}")
     d["ads"] = [a for a in wanted if a in ads]
 
-    inv = inventory.collect(gate, clients, clients.tenancy, ads)
+    inv = inventory.collect(gate, clients, clients.tenancy, ads, pace=settings.watch.discovery_pace_seconds)
     d["inventory"] = {
         "compartments": inv.compartments, "uninspectable": inv.uninspectable,
         "a1_ocpus": inv.a1.ocpus, "a1_memory_gb": inv.a1.memory_gb, "a1_instances": inv.a1.instances,
@@ -103,16 +104,33 @@ def discover(settings: Settings, clients, gate: ApiGate) -> dict:
                 row[key] = {"error": f"HTTP {e.status} {e.code}"}
         d["limits"][ad] = row
 
+    d["limits_regional"] = {}          # tenancy-wide variants named in an Oracle community error message (not in the docs I fetched)
+    for key, lim in (("cores", "standard-a1-core-regional-count"), ("memory", "standard-a1-memory-regional-count")):
+        try:
+            r = gate.call("limits.get_resource_availability", clients.limits.get_resource_availability,
+                          "compute", lim, clients.tenancy).data
+            d["limits_regional"][key] = {"available": r.available, "used": r.used}
+        except oci.exceptions.ServiceError as e:
+            d["limits_regional"][key] = {"error": f"HTTP {e.status} {e.code}"}     # 404 = "not supported for this limit" per Oracle
+
     img = None
-    if t.image_id:
-        img = gate.call("compute.get_image", clients.compute.get_image, t.image_id).data
-        compat = gate.paged("compute.list_images", clients.compute.list_images, clients.tenancy,
-                            operating_system=img.operating_system, operating_system_version=img.operating_system_version,
-                            shape=A1_SHAPE)
-        if img.id not in {i.id for i in compat}:
-            add(BLOCK, "image_incompatible", "the chosen image is not listed as compatible with VM.Standard.A1.Flex", "Pick an aarch64 platform image.")
-        if img.compartment_id is not None:
-            add(WARN, "custom_image", "image is a custom image, not an Oracle platform image: Always Free eligibility NOT verified", "Verify in the Console.")
+    pinned = image_id or t.image_id
+    if pinned:
+        try:
+            img = gate.call("compute.get_image", clients.compute.get_image, pinned).data
+        except oci.exceptions.ServiceError as e:
+            if e.status not in (403, 404):
+                raise
+            add(BLOCK, "image_gone", f"the chosen/approved image {pinned} is no longer available (HTTP {e.status})",
+                "Run 'plan' again to pick the current image, review it, and re-arm.")
+        if img is not None:
+            compat = gate.paged("compute.list_images", clients.compute.list_images, clients.tenancy,
+                                operating_system=img.operating_system, operating_system_version=img.operating_system_version,
+                                shape=A1_SHAPE)
+            if img.id not in {i.id for i in compat}:
+                add(BLOCK, "image_incompatible", "the chosen image is not listed as compatible with VM.Standard.A1.Flex", "Pick an aarch64 platform image.")
+            if img.compartment_id is not None:
+                add(WARN, "custom_image", "image is a custom image, not an Oracle platform image: Always Free eligibility NOT verified", "Verify in the Console.")
     else:
         imgs = gate.paged("compute.list_images", clients.compute.list_images, clients.tenancy,
                           operating_system=t.image_os, operating_system_version=t.image_os_version, shape=A1_SHAPE,
@@ -145,9 +163,20 @@ def discover(settings: Settings, clients, gate: ApiGate) -> dict:
     return d
 
 
-def plan_hash(settings: Settings, d: dict) -> str:
+def inputs_hash(settings: Settings) -> str:
+    """Everything that changes what OCI must be asked (not the entitlement/watch numbers). Lets 'plan' reuse a fresh discovery."""
     t, n = settings.target, settings.network
-    core = {"region": d.get("region"), "tenancy": d.get("tenancy"), "ads": d.get("ads"), "shape": t.shape,
+    core = {"target": [t.compartment_id, t.shape, t.ocpus, t.memory_gb, t.boot_volume_gb, t.image_id, t.image_os,
+                       t.image_os_version, t.ssh_public_key_file, sorted(t.availability_domains), t.display_name],
+            "network": [n.subnet_id, n.assign_public_ip, n.ssh_source_cidr, sorted(n.nsg_ids)], "oci": [settings.oci.auth, settings.oci.profile]}
+    return hashlib.sha256(json.dumps(core, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def plan_hash(settings: Settings, d: dict) -> str:
+    t, n, e = settings.target, settings.network, settings.entitlement
+    core = {"entitlement": [e.account_type, e.a1_ocpu_limit, e.a1_memory_gb_limit, e.storage_gb_limit,
+                            e.acknowledged, sorted(e.accepted_uninspectable)],
+            "region": d.get("region"), "tenancy": d.get("tenancy"), "ads": d.get("ads"), "shape": t.shape,
             "ocpus": t.ocpus, "memory_gb": t.memory_gb, "boot_gb": t.boot_volume_gb,
             "image": (d.get("image") or {}).get("id"), "subnet": n.subnet_id, "compartment": t.compartment_id,
             "public_ip": n.assign_public_ip, "nsgs": sorted(n.nsg_ids), "name": t.display_name,
@@ -193,6 +222,13 @@ def make_plan(settings: Settings, d: dict) -> Plan:
             add(WARN, "limits_unverified", f"Limits API cross-check unavailable for {ad} ({c.get('error') or m.get('error')})", "Manual numbers above still apply.")
         elif (c["available"] is not None and c["available"] < need_o) or (m["available"] is not None and m["available"] < need_m):
             add(BLOCK, "limits_insufficient", f"Limits API says only {c['available']} cores / {m['available']} GB available in {ad}", "Resolve in the Console (Limits, Quotas and Usage).")
+    reg = d.get("limits_regional", {})
+    rc, rm = reg.get("cores", {}), reg.get("memory", {})
+    if rc or rm:
+        if "error" in rc or "error" in rm:
+            add(WARN, "limits_regional_unverified", f"regional Limits cross-check unavailable ({rc.get('error') or rm.get('error')})", "The AD-level and manual numbers still apply.")
+        elif (rc.get("available") is not None and rc["available"] < need_o) or (rm.get("available") is not None and rm["available"] < need_m):
+            add(BLOCK, "limits_insufficient", f"regional Limits API says only {rc.get('available')} cores / {rm.get('available')} GB available", "Resolve in the Console (Limits, Quotas and Usage).")
     if e.account_type in ("payg", "trial"):
         add(INFO, "billing_paid_account",
             f"{e.account_type} account: usage above the free monthly allowance is billable. This plan stays within the allowance you declared; confirm it matches Oracle's current terms.", "")

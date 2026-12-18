@@ -17,6 +17,7 @@ from pathlib import Path
 import oci
 
 from .state import Store
+from .util import append_line
 
 NO_RETRY = oci.retry.NoneRetryStrategy()
 LAST_LABEL = {"v": None}      # label of the most recent call; shown in error messages to find missing IAM permissions
@@ -65,13 +66,8 @@ class ApiGate:
     def _audit(self, label: str, status, request_id) -> None:
         self.labels.append(label)
         if self.audit_path:
-            try:
-                with open(self.audit_path, "a") as f:
-                    f.write(json.dumps({"ts": round(time.time(), 1), "call": label,
-                                        "status": status, "opc_request_id": request_id}) + "\n")
-                self.audit_path.chmod(0o600)
-            except OSError:
-                pass
+            append_line(self.audit_path, json.dumps({"ts": round(time.time(), 1), "call": label,
+                                                     "status": status, "opc_request_id": request_id}))
 
     def call(self, label: str, fn, *args, **kwargs):
         self.store.observe()

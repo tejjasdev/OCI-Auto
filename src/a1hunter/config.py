@@ -71,6 +71,7 @@ class Watch:
     max_report_age_seconds: int = 120
     strict_config_echo: bool = True
     launch_min_gap_seconds: int = 900
+    discovery_pace_seconds: float = 0.5   # pause between read-only discovery calls
     max_launch_attempts_per_day: int = 3
 
 
@@ -93,11 +94,36 @@ class Settings:
         return Path(self.paths.state_dir).expanduser()
 
 
+NUMBER_FIELDS = {"ocpus", "memory_gb", "a1_ocpu_limit", "a1_memory_gb_limit", "discovery_pace_seconds"}
+
+
+def _type_problem(key: str, default, v) -> str | None:
+    """A TOML string "false" is truthy in Python, so wrong types must be rejected, never coerced."""
+    if key in NUMBER_FIELDS:
+        ok, want = isinstance(v, (int, float)) and not isinstance(v, bool), "number"
+    elif isinstance(default, bool):
+        ok, want = isinstance(v, bool), "true/false"
+    elif isinstance(default, int):
+        ok, want = isinstance(v, int) and not isinstance(v, bool), "whole number"
+    elif isinstance(default, str):
+        ok, want = isinstance(v, str), "text"
+    elif isinstance(default, list):
+        ok, want = isinstance(v, list) and all(isinstance(x, str) for x in v), "list of text"
+    else:
+        return None
+    return None if ok else f"expected {want}, got {type(v).__name__} {v!r}"
+
+
 def _fill(cls, data: dict, section: str, errors: list[str]):
     obj, known = cls(), set(cls.__dataclass_fields__)
+    defaults = cls()
     for k, v in data.items():
         if k not in known:
             errors.append(f"[{section}] unknown key '{k}' (typo? unknown keys are rejected on purpose)")
+            continue
+        prob = _type_problem(k, getattr(defaults, k), v)
+        if prob:
+            errors.append(f"[{section}] {k} has the wrong type: {prob}")
         else:
             setattr(obj, k, v)
     return obj
@@ -118,7 +144,8 @@ def load(path: str | Path) -> Settings:
         if k not in sections:
             errors.append(f"unknown section [{k}]")
     s = Settings(**{n: _fill(c, raw.get(n, {}), n, errors) for n, c in sections.items()})
-    errors += validate(s)
+    if not errors:                       # value checks assume correct types, so only run them after type checks pass
+        errors += validate(s)
     if errors:
         raise ConfigError(errors)
     return s
@@ -191,6 +218,8 @@ def validate(s: Settings) -> list[str]:
         e.append("[watch] jitter_max_seconds must be >= 0 (jitter is positive-only)")
     if w.max_report_age_seconds < 30:
         e.append("[watch] max_report_age_seconds must be >= 30")
+    if not 0 <= w.discovery_pace_seconds <= 10:
+        e.append("[watch] discovery_pace_seconds must be between 0 and 10")
     if w.max_launch_attempts_per_day < 1 or w.launch_min_gap_seconds < 300:
         e.append("[watch] max_launch_attempts_per_day >= 1 and launch_min_gap_seconds >= 300 required")
     return e

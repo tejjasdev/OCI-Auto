@@ -26,7 +26,7 @@ class Env:
         assert not self.plan.blocked, self.plan.issues
         self.fake.calls.clear(); self.gate.labels.clear()
         if armed:
-            store.arm(self.plan.plan_hash)
+            store.arm(self.plan.plan_hash, self.disc["image"]["id"])   # same as the CLI: the approved image is pinned
         self.logs = []
 
     def watcher(self, rerun=False):
@@ -194,11 +194,11 @@ def test_429_during_final_revalidation_blocks_launch_and_every_call_for_30_minut
     assert store.s["cooldown"]["reason"].startswith("429")
 
 
-def test_plan_change_between_approval_and_launch_pauses_without_launching(tmp_path, store, clock):
+def test_approved_image_vanishing_before_launch_pauses_without_launching(tmp_path, store, clock):
     e = Env(tmp_path, clock, store, armed=True, statuses=["AVAILABLE"])
-    e.fake.image_id = "ocid1.image.oc1..different"                  # newer image appeared -> plan hash differs
+    e.fake.images = ["ocid1.image.oc1..different"]                  # the approved image is gone
     assert e.watcher().run(max_requests=3) == EXIT_PAUSED
-    assert e.fake.launch_calls == [] and "plan changed" in store.s["pause"]["actions"][0]
+    assert e.fake.launch_calls == [] and "image" in store.s["pause"]["actions"][0].lower()
 
 
 def test_budget_exhausted_between_plan_and_launch_pauses(tmp_path, store, clock):

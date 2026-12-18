@@ -110,3 +110,25 @@ def test_reference_time_prefers_server_date_header():
     t = cap.reference_time({"Date": "Wed, 21 Oct 2026 07:28:00 GMT"}, fallback=1.0)
     assert t == pytest.approx(1792567680.0)
     assert cap.reference_time({}, fallback=42.0) == 42.0
+
+
+# The SDK model silently rewrites unknown enum strings to 'UNKNOWN_ENUM_VALUE' (see the two tests above), so to prove OUR
+# exact-match logic we must feed the evaluator raw objects that bypass the model.
+from types import SimpleNamespace as NS
+
+
+def raw_report(status):
+    av = NS(instance_shape="VM.Standard.A1.Flex", availability_status=status, available_count=None,
+            instance_shape_config=NS(ocpus=2.0, memory_in_gbs=12.0))
+    return NS(time_created=datetime.fromtimestamp(NOW - 5, tz=timezone.utc), compartment_id=TEN,
+              availability_domain=AD, shape_availabilities=[av])
+
+
+@pytest.mark.parametrize("raw", ["available", "Available ", " AVAILABLE", "AVAILABLE\n", "MAYBE", "", None, 1, True])
+def test_only_the_exact_string_AVAILABLE_counts_even_without_sdk_normalisation(raw):
+    assert ev(raw_report(raw)).kind is Kind.UNKNOWN_STATUS
+
+
+def test_sdk_maps_unknown_status_to_unknown_enum_value_and_we_pause_on_it():
+    v = ev(report("BRAND_NEW_STATUS"))
+    assert v.kind is Kind.UNKNOWN_STATUS and v.status_raw == "UNKNOWN_ENUM_VALUE"

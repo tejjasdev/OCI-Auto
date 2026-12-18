@@ -46,6 +46,15 @@ tenancy programmes. Adopted: root compartment, `available_count` informational. 
 * 130 tests: clocks (rollback/forward jump), cooldown persistence, launch idempotency, uncertain outcomes, budget/storage/inventory blocking, network safety, structural no-destructive-API test.
 * `ruff` (E,F,W,B,S) clean, `bandit` (only constant link-local IMDS URL / `timedatectl` / jitter RNG flagged — justified), `pip-audit` on `oci==2.195.0`: no known vulnerabilities (2026-12-18).
 
+## 3b. Added during the code review (2026-12-18)
+
+* Limit names `standard-a1-core-count` / `standard-a1-memory-count` (scope: availability domain) are listed in Oracle's *Limits by Service* and *Compute Quotas* pages;
+  Oracle documents that `GetResourceAvailability` returns **404 when a limit does not support it** (the tool downgrades that to a WARN).
+* `standard-a1-core-regional-count` / `standard-a1-memory-regional-count` appear in an Oracle community error message, **not** in the docs pages I fetched — treated as best-effort.
+* The SDK model rewrites unknown enum strings (including lowercase `available`) to `UNKNOWN_ENUM_VALUE`; the evaluator treats that as an unknown status and the watcher pauses.
+* The SDK's `RequestException` is a subclass of both the vendored `requests` exception and `OSError` (checked against a refused port and a hung server).
+* A1 memory rule from Oracle's Compute Shapes page: at least 1 GB per OCPU, up to 64 GB per OCPU — matches the config validation.
+
 ## 4. Still unverified
 
 Live API response shapes (config echo, `time_created`), whether `get_resource_availability` needs extra IAM, Oracle's treatment of

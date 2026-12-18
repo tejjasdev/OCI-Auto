@@ -21,6 +21,7 @@ from .gate import LAST_LABEL, ApiGate, CooldownActive, Throttled
 from .hostcheck import detect_host
 from .ocisetup import key_permission_problem, make_clients
 from .state import LockHeld, Store, StateCorrupt, default_state
+from .util import append_line
 from .watcher import EXIT_PAUSED, Watcher
 
 PINNED_SDK = "2.195.0"
@@ -38,12 +39,7 @@ def make_logger(state_dir: Path):
     def log(msg: str):
         line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}"
         print(line, flush=True)
-        try:
-            with open(path, "a") as f:
-                f.write(line + "\n")
-            path.chmod(0o600)
-        except OSError:
-            pass
+        append_line(path, line)
     return log
 
 
@@ -55,9 +51,9 @@ def load_discovery(store: Store) -> dict | None:
         return None
 
 
-def save_discovery(store: Store, d: dict, plan_hash: str) -> None:
+def save_discovery(store: Store, d: dict, plan_hash: str, inputs_hash: str | None = None) -> None:
     p = store.dir / "discovery.json"
-    p.write_text(json.dumps({"plan_hash": plan_hash, "disc": d}, indent=2))
+    p.write_text(json.dumps({"plan_hash": plan_hash, "inputs_hash": inputs_hash, "disc": d}, indent=2))
     p.chmod(0o600)
 
 
@@ -83,12 +79,12 @@ _OPEN_STORES: list[Store] = []   # released in main()'s finally so locks never l
 
 
 class Ctx:
-    def __init__(self, args, need_lock: bool):
+    def __init__(self, args, need_lock: bool, readonly: bool = False):
         try:
             self.settings = load(args.config)
         except ConfigError as e:
             raise SystemExit(f"Config problems (nothing was contacted):\n{e}") from None
-        self.store = Store(self.settings.state_dir, Clock())
+        self.store = Store(self.settings.state_dir, Clock(), readonly=readonly)
         try:
             self.store.load()
         except StateCorrupt as e:
@@ -131,6 +127,13 @@ def guard(fn):
         except oci.exceptions.ConfigFileNotFound as e:
             out(f"STOPPED: {e}")
             return 2
+        except (oci.exceptions.RequestException, oci.exceptions.ConnectTimeout) as e:
+            out(f"NETWORK: could not complete a request to OCI ({type(e).__name__}). Nothing was changed and your state is intact.")
+            out("  Check connectivity/proxy and try again later. Nothing was retried automatically.")
+            return 2
+        except KeyboardInterrupt:
+            out("Interrupted. This command changed nothing in OCI.")
+            return 130
     wrapper.__name__ = fn.__name__
     return wrapper
 
@@ -150,9 +153,12 @@ def cmd_doctor(a) -> int:
     for var in ("OCI_SDK_DEFAULT_RETRY_ENABLED", "OCI_SDK_DEFAULT_CIRCUIT_BREAKER_ENABLED"):
         if os.environ.get(var):
             row("info", f"{var}={os.environ[var]} is set; this tool overrides SDK retries at every layer")
-    ctx = Ctx(a, need_lock=not a.offline)
+    ctx = Ctx(a, need_lock=not a.offline, readonly=a.offline)
     row("ok", f"config valid: {a.config}")
-    row("ok", f"state dir {ctx.store.dir} (mode {oct(ctx.store.dir.stat().st_mode & 0o777)})")
+    if ctx.store.dir.exists():
+        row("ok", f"state dir {ctx.store.dir} (mode {oct(ctx.store.dir.stat().st_mode & 0o777)})")
+    else:
+        row("info", f"state dir {ctx.store.dir} does not exist yet (created on first non-read-only command)")
     s = ctx.store.s
     if s["pause"]:
         row("WARN", f"tool is PAUSED: {s['pause']['reason']}")
@@ -200,7 +206,7 @@ def cmd_discover(a) -> int:
     clients = ctx.clients()
     d = planner.discover(ctx.settings, clients, ctx.gate)
     h = planner.plan_hash(ctx.settings, d)
-    save_discovery(ctx.store, d, h)
+    save_discovery(ctx.store, d, h, planner.inputs_hash(ctx.settings))
     inv = d["inventory"]
     out(f"Region {d['region']} (home: {d['home_region']}); ADs: {d['ads']}")
     out(f"Compartments inspected: {len(inv['compartments'])}; NOT inspectable: {[c['name'] for c in inv['uninspectable']] or 'none'}")
@@ -218,14 +224,14 @@ def cmd_plan(a) -> int:
     ctx = Ctx(a, need_lock=True)
     raw = load_discovery(ctx.store)
     fresh = raw and time.time() - raw["disc"]["created_at"] < DISCOVERY_MAX_REUSE_SECONDS and \
-        raw["plan_hash"] == planner.plan_hash(ctx.settings, raw["disc"]) and not a.refresh
+        raw.get("inputs_hash") == planner.inputs_hash(ctx.settings) and not a.refresh
     if fresh:
         d = raw["disc"]
         out("(reusing discovery from the last few minutes; use --refresh to re-read OCI)")
     else:
         d = planner.discover(ctx.settings, ctx.clients(), ctx.gate)
     plan = planner.make_plan(ctx.settings, d)
-    save_discovery(ctx.store, d, plan.plan_hash)
+    save_discovery(ctx.store, d, plan.plan_hash, planner.inputs_hash(ctx.settings))
     text = planner.render_plan(ctx.settings, d, plan)
     out(text)
     (ctx.store.dir / "plan.txt").write_text(text)
@@ -246,14 +252,20 @@ def cmd_check(a) -> int:
         out(f"Refusing: the 5-minute request spacing is global and persisted. Next permitted request in {int(wait)}s.")
         return 5
     ads = d["ads"]
+    if not ads:
+        out("No usable availability domain in the plan. Run 'plan' and fix the [BLOCK] items.")
+        return 1
+    clients = ctx.clients()                       # may fail (auth setup): must not use up the request slot
     ad = ads[ctx.store.s["capacity"]["ad_index"] % len(ads)]
     w = ctx.settings.watch
     ctx.store.mark_capacity_request(w.capacity_poll_interval_seconds, 0)
     ctx.store.s["capacity"]["ad_index"] = (ctx.store.s["capacity"]["ad_index"] + 1) % len(ads)
     ctx.store.save()
-    clients = ctx.clients()
     exp = Expected(clients.tenancy, ad, ctx.settings.target.shape, ctx.settings.target.ocpus, ctx.settings.target.memory_gb)
     v = capacity.request_capacity(ctx.gate, clients, exp, w.max_report_age_seconds, w.strict_config_echo)
+    ctx.store.s["capacity"]["last"] = {"ad": ad, "kind": v.kind.value, "status": v.status_raw, "reason": v.reason,
+                                       "time_created": v.time_created, "at": ctx.store.clock.wall()}
+    ctx.store.save()
     out(f"AD: {ad}\nVerdict: {v.kind.value} - {v.reason}\nraw availability_status: {v.status_raw!r}\n"
         f"available_count: {v.available_count!r} (informational only)\nreport time_created: {v.time_created}  age: {v.age_seconds}")
     out("This was a point-in-time report, not a reservation. 'check' never creates anything.")
@@ -271,6 +283,7 @@ def cmd_watch(a) -> int:
             out(f"   -> {x}")
         out("Complete the action, then:  a1hunter resume --ack-manual-action   and re-run plan / watch.")
         return EXIT_PAUSED
+    ctx.store.consume_flag("disarm")              # a leftover 'disarm' request from an earlier session must not cancel a NEW approval
     if a.arm_launch:
         plan = planner.make_plan(ctx.settings, d)
         if plan.blocked:
@@ -291,11 +304,14 @@ def cmd_watch(a) -> int:
         if not ok:
             out("Approval does not match the current plan hash. Not armed.")
             return 1
-        ctx.store.arm(plan.plan_hash)
+        ctx.store.arm(plan.plan_hash, (d.get("image") or {}).get("id"))
         ctx.log(f"launch ARMED for plan {plan.plan_hash}")
     else:
         ctx.store.disarm()                      # approval is never inherited from an earlier run
         ctx.log("watch-only mode: launch is NOT armed")
+        blockers = [i for i in planner.make_plan(ctx.settings, d).issues if i[0] == "BLOCK"]
+        if blockers:
+            ctx.log(f"note: arming would currently be REFUSED ({len(blockers)} [BLOCK] item(s)): " + "; ".join(b[1] for b in blockers) + "  -> run 'plan'")
     clients = ctx.clients()
     w = Watcher(ctx.settings, clients, ctx.gate, ctx.store, d, log=ctx.log)
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -307,16 +323,10 @@ def cmd_watch(a) -> int:
 
 
 def cmd_status(a) -> int:
-    ctx = Ctx(a, need_lock=False)
+    ctx = Ctx(a, need_lock=False, readonly=True)      # read-only: a status call must never overwrite a running watcher's state
     s, st = ctx.store.s, ctx.store
-    pid = st.locked_pid()
-    alive = False
-    if pid:
-        try:
-            os.kill(pid, 0)
-            alive = True
-        except OSError:
-            pass
+    alive = st.lock_is_held()
+    pid = st.locked_pid() if alive else None
     nxt = max(st.capacity_wait_remaining(), st.cooldown_remaining())
     info = {"watcher_running": alive, "pid": pid if alive else None,
             "armed": bool(s["armed"]), "launch_state": s["launch"]["state"],
@@ -346,13 +356,31 @@ def cmd_status(a) -> int:
 
 
 def cmd_stop(a) -> int:
-    ctx = Ctx(a, need_lock=False)
+    ctx = Ctx(a, need_lock=False, readonly=True)
+    if platform.system() == "Windows":
+        out("'stop' is not supported on Windows (os.kill would terminate the process hard). Press Ctrl+C in the watcher window.")
+        return 1
+    if not ctx.store.lock_is_held():              # a stale pid in the lock file could belong to an unrelated process
+        out("No running watcher found for this state directory.")
+        return 0
     pid = ctx.store.locked_pid()
     try:
         os.kill(pid, signal.SIGTERM)
         out(f"Sent SIGTERM to watcher pid {pid}. State, cooldown and pause are preserved.")
     except (OSError, TypeError):
-        out("No running watcher found for this state directory.")
+        out("Could not signal the watcher.")
+    return 0
+
+
+def cmd_disarm(a) -> int:
+    """Emergency brake for a RUNNING watcher: it checks for this flag every loop and right before sending a launch."""
+    ctx = Ctx(a, need_lock=False, readonly=True)
+    ctx.store.dir.mkdir(parents=True, exist_ok=True)
+    p = ctx.store.flag_path("disarm")
+    p.write_text("disarm requested\n")
+    p.chmod(0o600)
+    out("Disarm requested. A running watcher will drop launch approval within seconds and keep watching (no launches). "
+        "If no watcher is running the request is cleared at the next 'watch' start.")
     return 0
 
 
@@ -374,7 +402,7 @@ def cmd_resume(a) -> int:
 def cmd_resolve(a) -> int:
     ctx = Ctx(a, need_lock=True)
     s = ctx.store.s
-    if s["launch"]["state"] != "uncertain":
+    if s["launch"]["state"] not in ("uncertain", "intent"):
         out("No uncertain launch to resolve.")
         return 1
     if a.found:
@@ -442,6 +470,7 @@ def main(argv=None) -> int:
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_status)
     sub.add_parser("stop", help="gracefully stop a running watcher").set_defaults(fn=cmd_stop)
+    sub.add_parser("disarm", help="emergency brake: withdraw launch approval of a running watcher (it keeps watching)").set_defaults(fn=cmd_disarm)
     r = sub.add_parser("resume", help="clear a pause after YOU completed the manual action (does not arm)")
     r.add_argument("--ack-manual-action", action="store_true")
     r.set_defaults(fn=cmd_resume)

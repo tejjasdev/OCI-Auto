@@ -6,9 +6,13 @@ WORKDIR /app
 COPY requirements.lock pyproject.toml ./
 COPY src ./src
 RUN pip install -r requirements.lock && pip install --no-deps .
-USER 10001
 ENV A1HUNTER_CONFIG=/config/config.toml
-# state (cooldown, launch intent) MUST live on a volume so restarts never shorten a cooldown
+# state (cooldown, launch intent) MUST live on a volume so restarts never shorten a cooldown.
+# The directory is created and owned by the non-root user BEFORE declaring the volume, otherwise a fresh
+# named volume is root-owned and the tool cannot write its state.
+USER root
+RUN mkdir -p /state && chown 10001:10001 /state && chmod 700 /state
+USER 10001
 VOLUME ["/state"]
 ENTRYPOINT ["a1hunter"]
 CMD ["watch"]

@@ -93,3 +93,22 @@ def test_private_key_in_ssh_field_is_rejected(tmp_path):
     p = tmp_path / "k"
     p.write_text("-----BEGIN OPENSSH PRIVATE KEY-----\nabc")
     assert planner.read_ssh_key(str(p))[1]
+
+
+def test_regional_limit_cross_check_blocks_and_degrades_gracefully(tmp_path, store, clock):
+    s = make_settings(tmp_path)
+    fake = FakeOCI(clock)
+    base = fake.limits.get_resource_availability
+    from tests.fakes import R, svc
+    from types import SimpleNamespace as NS
+    fake.limits.get_resource_availability = lambda srv, lim, c, **k: R(NS(available=1, used=3)) if "regional" in lim and "core" in lim else base(srv, lim, c, **k)
+    d = planner.discover(s, fake, ApiGate(store, 1800))
+    assert "limits_insufficient" in codes(planner.make_plan(s, d))
+    def deny(srv, lim, c, **k):
+        if "regional" in lim:
+            raise svc(404, "NotAuthorizedOrNotFound")
+        return base(srv, lim, c, **k)
+    fake.limits.get_resource_availability = deny
+    d = planner.discover(s, fake, ApiGate(store, 1800))
+    p = planner.make_plan(s, d)
+    assert "limits_regional_unverified" in codes(p, "WARN") and not p.blocked

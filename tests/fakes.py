@@ -63,7 +63,8 @@ class FakeOCI:
         self.statuses, self.report_ocpus, self.report_mem = list(statuses), report_ocpus, report_mem
         self.calls, self.request_times, self.launch_script, self.launch_calls = TimedList(clock), [], [], []
         self.request_monos = []
-        self.deny_comp, self.instances_extra, self.image_id = set(), [], IMAGE
+        self.deny_comp, self.instances_extra, self.images = set(), [], [IMAGE]
+        self.instance_state, self.get_instance_errors = 'RUNNING', []
         self.list_instances_error = None
         self.on_launch = None
         self.tenancy, self.region = TEN, "ap-mumbai-1"
@@ -75,7 +76,7 @@ class FakeOCI:
             list_compartments=lambda t, **k: me._c("list_compartments", R([])))
         self.compute = NS(
             create_compute_capacity_report=self._report, launch_instance=self._launch, list_instances=self._list_instances,
-            list_images=self._list_images, get_image=lambda i, **k: me._c("get_image", R(me._image())),
+            list_images=self._list_images, get_image=self._get_image,
             get_instance=self._get_instance,
             list_vnic_attachments=lambda c, **k: me._c("list_vnics", R([NS(vnic_id="vnic1")])))
         self.block = NS(list_volumes=lambda c, **k: me._c("list_volumes", R([me._vol(i, g) for i, g in enumerate(me.block_gbs)])),
@@ -92,12 +93,18 @@ class FakeOCI:
     def _vol(self, i, gb):
         return NS(id=f"v{i}", display_name=f"v{i}", lifecycle_state="AVAILABLE", size_in_gbs=gb, compartment_id=COMP)
 
-    def _image(self):
-        return NS(id=self.image_id, display_name="Canonical-Ubuntu-24.04-aarch64-2026.01.01", lifecycle_state="AVAILABLE",
+    def _get_image(self, i, **k):
+        self.calls.append("get_image")
+        if i not in self.images:
+            raise svc(404, "NotAuthorizedOrNotFound")
+        return R(self._image(i))
+
+    def _image(self, iid):
+        return NS(id=iid, display_name=f"Canonical-Ubuntu-24.04-aarch64-{iid[-6:]}", lifecycle_state="AVAILABLE",
                   size_in_mbs=2048, compartment_id=None, operating_system="Canonical Ubuntu", operating_system_version="24.04")
 
     def _list_images(self, c, **k):
-        return self._c("list_images", R([self._image()]))
+        return self._c("list_images", R([self._image(i) for i in self.images]))
 
     def _report(self, details, **k):
         self.calls.append("capacity_report")
@@ -137,5 +144,7 @@ class FakeOCI:
 
     def _get_instance(self, iid, **k):
         self.calls.append("get_instance")
-        return R(NS(id=iid, lifecycle_state="RUNNING", display_name="my-a1-server", availability_domain="AD-1", shape=A1,
+        if self.get_instance_errors:
+            raise self.get_instance_errors.pop(0)
+        return R(NS(id=iid, lifecycle_state=self.instance_state, display_name="my-a1-server", availability_domain="AD-1", shape=A1,
                     shape_config=NS(ocpus=2, memory_in_gbs=12)))

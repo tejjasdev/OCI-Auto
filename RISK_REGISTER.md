@@ -25,4 +25,10 @@ L = likelihood, I = impact (H/M/L). "Residual" is what remains after the mitigat
 | R19 | Docker/Windows paths wrong | M | L | marked untested | |
 | R20 | Compromised tool/credentials can delete instances (IAM verb limits) | L | H | no delete code (AST test); optional `request.permission` hardening | IAM verbs cannot exclude delete |
 | R21 | Plan approved, world changes before launch | M | M | plan hash + full revalidation; mismatch ⇒ pause | |
-| R22 | Tool misreports as success | L | M | success only when `get_instance` = `RUNNING` and VNIC read; else pause | |
+| R22 | Tool misreports as success | L | M | success only when `get_instance` = `RUNNING` and VNIC read; else `SUBMITTED` + pause (fixed in review) | |
+| R23 | A read-only command overwrites the watcher's state (lost update) | L | H | `status`/`stop`/`disarm`/`doctor --offline` use a read-only Store that never writes | two *writers* are still excluded only by the lock |
+| R24 | `stop` signals an unrelated process (stale pid) | L | H | pid trusted only if the lock is really held; refused on Windows | |
+| R25 | Wrong-typed config value silently disables a guard (`"false"` is truthy) | M | H | strict type validation of every key | |
+| R26 | Approval invalidated by a newer Oracle image at the critical moment | M | M | approved image pinned with the approval; if it disappears → explicit `image_gone` pause | pinned image may be retired by Oracle after weeks |
+| R27 | Unexpected exception leaves the watcher dead (no auto-restart on exit 1) | L | M | catch-all → pause + disarm + log; in-flight launch becomes UNCERTAIN on restart | |
+| R28 | Running armed watcher cannot be disarmed without killing it | L | M | `disarm` command (flag file, checked every loop and before sending) | up to a few seconds of delay; a request already in flight cannot be recalled |
