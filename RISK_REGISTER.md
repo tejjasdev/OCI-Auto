@@ -32,3 +32,7 @@ L = likelihood, I = impact (H/M/L). "Residual" is what remains after the mitigat
 | R26 | Approval invalidated by a newer Oracle image at the critical moment | M | M | approved image pinned with the approval; if it disappears → explicit `image_gone` pause | pinned image may be retired by Oracle after weeks |
 | R27 | Unexpected exception leaves the watcher dead (no auto-restart on exit 1) | L | M | catch-all → pause + disarm + log; in-flight launch becomes UNCERTAIN on restart | |
 | R28 | Running armed watcher cannot be disarmed without killing it | L | M | `disarm` command (flag file, checked every loop and before sending) | up to a few seconds of delay; a request already in flight cannot be recalled |
+| R29 | Account flagged as idle/abandoned (Oracle FAQ: ~30 days of inactivity) | L | H | documented in README; log into the Console periodically | whether API calls count as activity is not documented |
+| R30 | Capacity never appears on a pure Free Tier tenancy | H | L | patient watcher; no aggressive retries; no upgrade by the tool | upgrading to Pay As You Go is *your* decision (Oracle says it widens capacity; usage above the free hours is billed) |
+| R31 | Oracle rules change after this verification (allowance, idle thresholds) | M | M | numbers come from *your* `[entitlement]`; Limits API cross-check at plan time and again just before launch | re-read Oracle's page when in doubt |
+| R32 | Oracle words an out-of-capacity error differently | L | L | unknown wording ⇒ UNCERTAIN ⇒ the tool stops and asks you (the safe direction) | manual `resolve` |

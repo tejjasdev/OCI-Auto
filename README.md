@@ -37,8 +37,9 @@ cp config.example.toml config.toml        # edit: compartment_id, subnet_id, ssh
    Never paste keys into chats or this repo.
 2. **IAM:** read `IAM_POLICY_GUIDE.md`; ask your admin (or yourself) to create the policy. The tool never edits IAM.
 3. **Entitlement:** open *Governance → Limits, Quotas and Usage* and *Billing*; set `account_type`, the A1/storage
-   numbers **your tenancy shows**, then `acknowledged = true`. (Oracle's own sources disagree about 2/12 vs 4/24 — see
-   `PROMPT_REVIEW.md`.) Until you do, the tool refuses to launch.
+   numbers **your tenancy shows**, then `acknowledged = true`. Oracle's current *Always Free Resources* page (checked 2026-12-18)
+   says **2 OCPU / 12 GB of A1 and 200 GB of combined boot+block storage** (1,500 OCPU-hours and 9,000 GB-hours per month; older
+   pages and many tutorials still say 4/24). Until you acknowledge, the tool refuses to launch.
 4. `a1hunter doctor` → local checks + **one** read-only call to prove authentication and measure clock skew.
 5. `a1hunter discover` → read-only inventory of *all* compartments (A1, volumes, image, subnet).
 6. `a1hunter plan` → human-readable plan, `[BLOCK]` items, exact shortfalls, and a **plan hash**.
@@ -84,10 +85,22 @@ call the live API, so I don't know whether Oracle always echoes it. If `check` s
 the tool refuses to launch (safe). Only then — after you read the raw output — may you set
 `strict_config_echo = false`; the tool will still require exactly one entry for the exact shape/AD/compartment you sent.
 
+## Before you start: three things about your *account* (not the tool)
+* **Account inactivity:** Oracle's Free Tier FAQ (as quoted by several 2026 guides; I could not fetch the FAQ page itself) says accounts idle for
+  **30 days or more may be treated as abandoned and suspended/terminated**. Whether API calls count as "activity" is not documented —
+  also log in to the Console now and then (weekly is common advice).
+* **Capacity may never come on a pure Free Tier tenancy.** Oracle's own page says "out of host capacity" is temporary and suggests another AD, waiting,
+  or upgrading to **Pay As You Go** (which "gives access to more types of Compute resources"; Oracle states Always Free resources stay free after
+  upgrading and only usage *above* the free limits is charged). This tool will **never** upgrade or change billing. If you ever upgrade yourself,
+  note the allowance is then expressed as 1,500 OCPU-hours + 9,000 GB-hours per month: 2 OCPU / 12 GB running 24/7 (≈1,488 / 8,928 in a 31-day month)
+  fits, but **any other A1 usage is billed**.
+* **Out-of-capacity errors are not an Oracle ban signal**, and I found no report of accounts terminated for API provisioning — but Oracle reserves
+  the right to act on any account, and this one request every 5 minutes is deliberately far gentler than the 1–2 minute loops common in the wild.
+
 ## Idle reclamation (Always Free)
 
-Oracle may reclaim idle Always Free instances (7 days with CPU p95, network and — A1 only — memory all under the
-documented threshold, **20 %** in the copy I read; earlier copies said 10 % and 15 %). This tool never generates fake
+Oracle may reclaim idle Always Free instances. Idle means **all three** of CPU p95, network and (A1 only) memory stay under **20 %** for 7 days
+(confirmed on Oracle's current page 2026-12-18; earlier copies said 10 % and 15 %), so a VM doing real work is normally not idle. This tool never generates fake
 load or evades it. Use the VM for real work, monitor the 7-day graphs, or accept the risk. Also: on Always Free
 tenancies Oracle states that exceeding the A1 allowance disables *all* A1 instances — the budget check exists for that.
 
@@ -107,7 +120,7 @@ tenancies Oracle states that exceeding the A1 allowance disables *all* A1 instan
 ## Files
 
 `config.example.toml` · `src/a1hunter/` · `tests/` · `RESEARCH.md` · `PROMPT_REVIEW.md` · `SECURITY.md` ·
-`IAM_POLICY_GUIDE.md` · `NETWORK_SETUP.md` · `RISK_REGISTER.md` · `deploy/` · `Dockerfile` · `examples/`
+`FIRST_RUN.md` · `IAM_POLICY_GUIDE.md` · `NETWORK_SETUP.md` · `RISK_REGISTER.md` · `deploy/` · `Dockerfile` · `examples/`
 
 ## Development
 

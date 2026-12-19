@@ -68,6 +68,10 @@ def discover(settings: Settings, clients, gate: ApiGate, image_id: str | None = 
         add(BLOCK, "not_home_region", f"your OCI profile region is {clients.region} but the home region is {home}",
             "Always Free A1 and Always Free volumes exist only in the home region. Use a profile for the home region.")
 
+    if home == "ap-chuncheon-1":
+        add(WARN, "chuncheon_a1", "Oracle's Always Free page lists South Korea North (Chuncheon) as an exception for Ampere A1 placement",
+            "Check in the Console that VM.Standard.A1.Flex can be created in your home region before waiting for capacity.")
+
     ads = [a.name for a in gate.paged("identity.list_availability_domains", clients.identity.list_availability_domains, clients.tenancy)]
     d["all_ads"] = ads
     wanted = t.availability_domains or ads

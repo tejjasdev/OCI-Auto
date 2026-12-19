@@ -33,7 +33,7 @@ nsg_ids          = []
 
 [entitlement]                      # YOU verify these in the OCI Console; the tool cannot know your plan reliably.
 account_type       = "unknown"     # always_free | payg | trial | unknown   (unknown = tool refuses to launch)
-a1_ocpu_limit      = 2             # Oracle's sources conflict (2 OCPU/12 GB vs older 4/24). Use what YOUR tenancy shows.
+a1_ocpu_limit      = 2             # Oracle's current Always Free page (checked 2026-12-18): 2 OCPU / 12 GB. Older copies/tutorials say 4/24. Use what YOUR Console shows.
 a1_memory_gb_limit = 12
 storage_gb_limit   = 200           # combined boot + block volume allowance in the home region
 acknowledged       = false         # set true once you checked the three numbers above

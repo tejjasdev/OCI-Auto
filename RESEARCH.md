@@ -59,3 +59,22 @@ tenancy programmes. Adopted: root compartment, `available_count` informational. 
 
 Live API response shapes (config echo, `time_created`), whether `get_resource_availability` needs extra IAM, Oracle's treatment of
 *stopped* A1 instances for allowance/billing (assumed to count), exact public-IPv4 pricing, Koyeb/Render plans, Docker/Windows behaviour.
+
+## 5. Final cross-verification (2026-12-18)
+
+| Claim | Evidence | Status |
+|---|---|---|
+| Always Free A1 = 2 OCPU / 12 GB; 1,500 OCPU-h + 9,000 GB-h per month | Oracle *Always Free Resources* page fetched 2026-12-18 (page metadata: last modified 2026-06-12) | **verified (official)** |
+| 200 GB combined boot+block in the **home region**; outside home region is billed; 5 backups | same page | **verified (official)** |
+| Minimum boot volume | same page says both 47 GB and 50 GB; the tool enforces ≥ 50 | consistent with the stricter number |
+| Idle = CPU p95 < 20 % **and** network < 20 % **and** (A1) memory < 20 % over 7 days | same page | **verified (official)** |
+| Always Free-eligible A1 images: Oracle Linux, Ubuntu (and Cloud Developer) | same page | **verified (official)** |
+| A1 "any AD except South Korea North (Chuncheon)" | same page | verified; tool warns |
+| Free Tier tenancies: max 2 VCNs; Bastion free; outbound port 25 blocked; 10 TB/month egress free | same page | **verified (official)** |
+| "Out of host capacity" is temporary; try another AD, wait, or upgrade to PAYG | same page | **verified (official)** |
+| `LaunchInstance` / `CreateComputeCapacityReport` request shapes | real SDK → local server capture (`tests/test_wire_contract.py`): path, `opc-retry-token` header, JSON field names | **verified by test** (not against live Oracle) |
+| Both out-of-capacity wordings (`Out of host capacity.` / `Out of capacity for shape …`) | official page + 2026 community write-ups; both classified as definite "nothing created" | tested |
+| Account idle 30 days ⇒ may be suspended | Free Tier FAQ as quoted by several 2026 guides (FAQ page itself not fetched) | **secondary source** |
+| No public IPv4 charge on OCI | Oracle VCN FAQ + Oracle announcements + 2026 reading of the price list (not fetched by me) | **strong but indirect** |
+| PAYG "returns A1 to 4/24 and stops idle reclamation" | one blog only; contradicts the official hours-based wording | **not trusted** |
+| No reports of terminations for API provisioning | one project README (self-reported) | **unverified**; Oracle may act on any account |

@@ -112,3 +112,8 @@ def test_regional_limit_cross_check_blocks_and_degrades_gracefully(tmp_path, sto
     d = planner.discover(s, fake, ApiGate(store, 1800))
     p = planner.make_plan(s, d)
     assert "limits_regional_unverified" in codes(p, "WARN") and not p.blocked
+
+
+def test_chuncheon_home_region_gets_a_warning(tmp_path, store, clock):
+    _, _, p = plan_for(tmp_path, store, clock, home="ap-chuncheon-1")
+    assert "chuncheon_a1" in codes(p, "WARN")

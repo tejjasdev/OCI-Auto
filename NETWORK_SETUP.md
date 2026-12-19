@@ -21,8 +21,11 @@ Compare with the `plan` output (`Subnet`, `default_route_to_igw`, `ssh_cidr_allo
 
 ## Public IP
 `assign_public_ip = false` (default) gives a private-only VM — **you cannot reach it from the internet**. Use OCI Bastion, a VPN, or another host in the VCN.
-`true` requests an *ephemeral* public IPv4 at launch (reserved IPs are never created by this tool). I could not confirm Oracle's current public-IPv4 pricing from an
-authoritative page: check Oracle's price list/Always Free page yourself, then set `public_ip_cost_ack = true`. A Bastion also has its own pricing/limits to verify.
+`true` requests an *ephemeral* public IPv4 at launch (reserved IPs are never created by this tool). Evidence on cost: Oracle's Always Free page says the
+Micro shape "includes one VNIC with one public IP address", Oracle's VCN FAQ says "there is no charge for creating and using VCNs", an Oracle announcement states reserved public IPs
+have no charge, and a 2026 reading of the Networking price list found no public-IP row (AWS, Azure and GCP all charge $0.005/h). I could **not** fetch Oracle's current price list myself, so the tool
+still asks for `public_ip_cost_ack = true` — look at the *Networking* section of Oracle's price list once, then set it.
+**OCI Bastion is free for free and paid accounts** (Oracle's Always Free page, 2026-12-18) — a good way to reach a private-only VM; this tool does not create one.
 
 ## If you have no suitable network
 Do it manually (not automated by design). A minimal, publicly reachable design:
@@ -33,8 +36,9 @@ Do it manually (not automated by design). A minimal, publicly reachable design:
 | Regional public subnet `10.0.0.0/24` | yes | where the VM's VNIC lives | regional (not AD-specific) so any AD works |
 | Internet Gateway + route `0.0.0.0/0` → IGW | only for a public IP | internet path | |
 | Security list/NSG: ingress TCP/22 from **your** CIDR, egress all | yes | SSH + updates | no other ports |
-| NAT gateway, load balancer, reserved IP, Bastion | **no** | — | potentially billable; community reports say NAT gateways were removed from the free tier |
+| NAT gateway, load balancer, reserved IP | **no** | — | not needed; NAT gateways were reported removed from the free tier — avoid |
+| Bastion | optional | SSH to a private-only VM | free per Oracle; create it yourself in the Console if you choose `assign_public_ip = false` |
 
 Beware: the Console's *"Create VCN with Internet Connectivity"* wizard also creates a **private subnet, NAT gateway and service gateway**. Prefer creating the
 VCN, subnet and Internet Gateway individually, or inspect what the wizard made and decide yourself what to remove — this tool will never delete it for you.
-Costs of VCN/subnet/IGW/route tables/security lists: believed to be free but **not verified here** — confirm on Oracle's pricing page before creating.
+Costs: Oracle's VCN FAQ says there is no charge for creating and using VCNs. Free Tier tenancies (no paid account, no trial credits) can have **at most 2 VCNs** (Always Free page) — reuse an existing one if you can.

@@ -177,3 +177,18 @@ def test_corrupt_state_stops_every_command(tmp_path):
     with pytest.raises(SystemExit) as e:
         cli.main(["-c", str(cfg), "status"])
     assert "will NOT guess or reset" in str(e.value)
+
+
+@pytest.mark.parametrize("ocid", [
+    "ocid1.tenancy.oc1..aaaaaaaabbbbccccddddeeeeffffgggghhhhiiiijjjjkkkkllllmmmmnnnn",          # root compartment == tenancy OCID
+    "ocid1.compartment.oc1..aaaaaaaabbbbccccddddeeeeffffgggghhhhiiiijjjjkkkkllllmmmmnnnn",
+    "ocid1.subnet.oc1.ap-mumbai-1.aaaaaaaabbbbccccddddeeeeffffgggghhhhiiiijjjjkkkkllllmmmm"])
+def test_realistic_ocid_shapes_are_accepted(ocid):
+    from a1hunter.config import _is_ocid
+    assert _is_ocid(ocid)
+
+
+@pytest.mark.parametrize("bad", ["", "ocid1.tenancy", "OCID1.tenancy.oc1..abc", "ocid1.tenancy.oc1..ab c", "ocid2.tenancy.oc1..abc", "https://x"])
+def test_malformed_ocids_are_rejected(bad):
+    from a1hunter.config import _is_ocid
+    assert not _is_ocid(bad)

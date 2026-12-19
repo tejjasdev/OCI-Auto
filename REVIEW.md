@@ -56,3 +56,9 @@ and the suite had to notice (12 of 12 caught; one of them first showed a vacuous
 **Verdict: fix 1–8 first — done.** Ship for a *watch-only* trial. Arming should wait until your first live `check` confirms the real response shape.
 
 **Not checked:** a live OCI account (response echo of OCPU/RAM, `time_created`), Docker build, Windows, Koyeb/Render.
+
+## Final verification pass (0.2.1, 2026-12-18)
+Fresh research + a wire-level check, no new defects found in the safety logic. Changes: wire-contract tests (real SDK → local server; path, `opc-retry-token`
+header, JSON field names for both API calls), tests for both known out-of-capacity wordings, a Chuncheon A1 warning, realistic-OCID tests, and documentation
+corrected to Oracle's *current* official page (2 OCPU / 12 GB, 200 GB, idle rules, Bastion free, 2-VCN limit). See `RESEARCH.md` §5 for the evidence table and
+`FIRST_RUN.md` for the exact setup order.

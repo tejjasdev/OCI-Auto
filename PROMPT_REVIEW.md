@@ -4,7 +4,7 @@ Checked 2026-12-18. "Verified" = read from official docs / SDK source / observed
 
 ## Factual problems / conflicts found
 
-1. **The A1 allowance is not a settled number.** The prompt says 1,500 OCPU-h / 9,000 GB-h = 2 OCPU / 12 GB. In my research,
+1. **The A1 allowance is not a settled number — update 2026-12-18: Oracle's current official page now states 2 OCPU / 12 GB (1,500 OCPU-h / 9,000 GB-h per month) for Always Free tenancies and 200 GB combined boot+block storage in the home region, matching the defaults here; the conflicting 3,000/18,000 copy below is an older cached copy (several guides date the cut to 15 June 2026). The tool still takes the numbers from *your* `[entitlement]`, because they differ by tenancy type.** Original finding: The prompt says 1,500 OCPU-h / 9,000 GB-h = 2 OCPU / 12 GB. In my research,
    one copy of Oracle's *Always Free Resources* page (docs.oracle.com) still says 3,000 OCPU-h / 18,000 GB-h (= 4 OCPU / 24 GB)
    for Always Free tenancies, while an Oracle Community announcement says the Always Free A1 allocation was *updated*, other
    community posts mention an enforcement date (18 Aug 2026), a thread is titled "Clarification Required … New PAYG Tenancies —
@@ -15,7 +15,7 @@ Checked 2026-12-18. "Verified" = read from official docs / SDK source / observed
    as a cross-check, not as proof of *free*.
 2. **`ASSIGN_PUBLIC_IP = False` as default contradicts "I want a VPS".** A VM without a public IP is unreachable from the internet.
    **Change:** private-only is allowed but the plan states it loudly; `assign_public_ip = true` needs `public_ip_cost_ack = true`
-   and a real `ssh_source_cidr`. I could not confirm Oracle's current public-IPv4 pricing from an authoritative page
+   and a real `ssh_source_cidr`. Cost evidence is strong but indirect (see `NETWORK_SETUP.md`); I could not fetch Oracle's current price list
    (one Oracle slide deck says "no charge", a My Oracle Support note on reserved-IP charges exists but is login-walled).
 3. **`available_count`:** the prompt correctly warns it may be absent. The reference project C's README says quantities depend on
    OCI support for the tenancy and renders zero as "-". **Change:** informational only; `0`/`None` never proves or disproves capacity.

@@ -243,3 +243,16 @@ def test_classify_launch_error_table():
     assert c(svc(400, "LimitExceeded")) is Outcome.REJECTED
     assert c(svc(500, "InternalError", "boom")) is Outcome.UNCERTAIN
     assert c(RuntimeError("?")) is Outcome.UNCERTAIN
+
+
+@pytest.mark.parametrize("msg", [
+    "Out of host capacity.",
+    "Out of capacity for shape VM.Standard.A1.Flex in availability domain AD-1.",     # wording seen in the wild
+    "out of host capacity for shape VM.Standard.A1.Flex"])
+def test_both_known_out_of_capacity_wordings_are_definite_and_not_uncertain(msg):
+    assert classify_launch_error(svc(500, "InternalError", msg)) is Outcome.NO_CAPACITY
+
+
+def test_unrelated_500_is_never_mistaken_for_no_capacity():
+    assert classify_launch_error(svc(500, "InternalError", "Internal error occurred.")) is Outcome.UNCERTAIN
+    assert classify_launch_error(svc(500, "InternalError", "capacity planning service restarted")) is Outcome.UNCERTAIN

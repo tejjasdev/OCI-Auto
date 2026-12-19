@@ -1,6 +1,6 @@
 [project]
 name = "oci-a1-hunter"
-version = "0.2.0"
+version = "0.2.1"
 description = "Safety-first OCI Ampere A1 capacity watcher and one-shot provisioner"
 requires-python = ">=3.11"
 dependencies = ["oci==2.195.0"]
