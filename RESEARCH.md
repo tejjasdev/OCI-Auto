@@ -78,3 +78,25 @@ Live API response shapes (config echo, `time_created`), whether `get_resource_av
 | No public IPv4 charge on OCI | Oracle VCN FAQ + Oracle announcements + 2026 reading of the price list (not fetched by me) | **strong but indirect** |
 | PAYG "returns A1 to 4/24 and stops idle reclamation" | one blog only; contradicts the official hours-based wording | **not trusted** |
 | No reports of terminations for API provisioning | one project README (self-reported) | **unverified**; Oracle may act on any account |
+
+
+## 6. Review of the repo you found: Godly18/oci-node-provisioner (read-only, nothing executed) — 2026-12-18
+`HEAD cc31182` (2026-09-24), 28 commits, 2 contributors, since 2026-06-26, **no license file** ⇒ ideas only, no code copied. 82-line `bot.py` + a GitHub Actions workflow.
+
+| What it does | Why it is not what you want |
+|---|---|
+| Workflow cron `*/5 * * * *`; each run loops **60 attempts × 60 s** (≈ 1 hour) | runs overlap (no `concurrency` guard) ⇒ roughly a dozen parallel jobs, each calling `LaunchInstance` about once a minute: the "aggressive retries" you want to avoid |
+| Blind `LaunchInstance`, **no Capacity Report API** | no way to know whether capacity exists |
+| No `opc-retry-token`, no state | overlapping runs can create **duplicate** instances |
+| Any HTTP 500 is treated as "capacity"; 401/403/429 just print and continue | auth/quota/permission problems and throttling are not handled; no cooldown |
+| Hard-coded Phoenix ADs, name `FX-Backend-Server`, boot 100 GB, compartment = tenancy, public IP always on | not configurable / not your config |
+| OCI **private key stored as a GitHub secret** | key leaves your control |
+| No inventory / quota / storage check | can exceed the free allowance |
+
+Only idea worth noting: it refuses to start when the SSH public key is empty — a1hunter does this (and more) already. Nothing adopted.
+
+## 7. Facts verified for this update (official Oracle docs, 2026-12-18)
+* **SSH keys:** platform images support RSA, DSA/DSS, ECDSA and Ed25519; the Console-generated private key is **not stored by Oracle** ("the only remedy is a new instance"); keep a copy (*Managing Key Pairs on Linux Instances*).
+* **Instance principals:** dynamic group rule `All {instance.id = '<ocid>'}`, policy `Allow dynamic-group <name> to <verb> <resource> in tenancy`; matching-rule changes need **about one hour**; every instance principal has `compartment_inspect`; Oracle's own launch example is `manage instance-family` + `use volume-family` (*Calling Services from an Instance*, *Managing Dynamic Groups*).
+* **IAM permissions:** `GetTenancy`/`ListRegionSubscriptions` = `TENANCY_INSPECT` (`inspect tenancies`); `ListAvailabilityDomains`/`ListCompartments` = `COMPARTMENT_INSPECT` (*IAM policy reference*).
+* The signer exposes `tenancy_id` (SDK 2.195.0 source) — the tool uses it, so `tenancy_ocid` is optional on an OCI VM.

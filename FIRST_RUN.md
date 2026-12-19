@@ -11,7 +11,7 @@ Nothing below creates anything in OCI until step 9, and step 9 is optional until
 | Subnet OCID | Networking → Virtual cloud networks → your VCN → Subnets | `[network] subnet_id` |
 | Your A1 and storage limits | Governance & Administration → *Limits, Quotas and Usage* → Service *Compute* → filter `standard-a1` (and *Block Volume*) | `[entitlement]` (expect 2 cores / 12 GB / 200 GB on Always Free) |
 | Account type | Console banner "You are using a Free Tier account" ⇒ `always_free`; otherwise `payg` / `trial` | `[entitlement] account_type` |
-| SSH key | `ssh-keygen -t ed25519` → use the **.pub** file | `[target] ssh_public_key_file` |
+| SSH key | easiest: run `a1hunter keygen` (step 3) — the private key stays on the server, **copy it to your computer right away**. Or bring your own `.pub` | `[target] ssh_public_key_file` (`""` = the generated key) |
 | Your public IP (only if you want a public IP) | ask your ISP / a "what is my IP" site, use `x.x.x.x/32` | `[network] ssh_source_cidr` |
 
 ## 2. IAM

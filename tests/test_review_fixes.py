@@ -12,7 +12,7 @@ from a1hunter.config import ConfigError, load, validate
 from a1hunter.gate import ApiGate
 from a1hunter.state import Store
 from a1hunter.watcher import EXIT_OK, EXIT_PAUSED, Watcher
-from tests.fakes import COMP, SUBNET, FakeOCI, make_settings, svc
+from tests.fakes import COMP, FAKE_PUB, SUBNET, FakeOCI, make_settings, svc
 from tests.test_flow import Env
 
 
@@ -21,7 +21,7 @@ def toml_cfg(tmp_path, **over):
             "network": {"subnet_id": SUBNET},
             "entitlement": {"account_type": "always_free", "acknowledged": True},
             "paths": {"state_dir": str(tmp_path / "state")}}
-    (tmp_path / "id.pub").write_text("ssh-ed25519 AAAA x")
+    (tmp_path / "id.pub").write_text(FAKE_PUB)
     for sec, kv in over.items():
         base.setdefault(sec, {}).update(kv)
     text = "".join(f"[{s}]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in kv.items()) for s, kv in base.items())

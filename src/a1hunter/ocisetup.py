@@ -45,7 +45,11 @@ def make_clients(settings: Settings) -> Clients:
     else:
         signer = oci.auth.signers.InstancePrincipalsSecurityTokenSigner()
         cfg = {"region": signer.region}
-        tenancy, region = settings.oci.tenancy_ocid, signer.region
+        tenancy, region = getattr(signer, "tenancy_id", None) or settings.oci.tenancy_ocid, signer.region
+        if not tenancy:
+            raise ValueError("could not determine the tenancy of this instance; set [oci] tenancy_ocid")
+        if settings.oci.tenancy_ocid and settings.oci.tenancy_ocid != tenancy:
+            raise ValueError("[oci] tenancy_ocid does not match the tenancy this instance belongs to")
         kw["signer"] = signer
     return Clients(
         identity=oci.identity.IdentityClient(cfg, **kw),

@@ -39,7 +39,7 @@ class Target:
     image_id: str = ""                   # optional explicit platform image OCID
     image_os: str = "Canonical Ubuntu"
     image_os_version: str = "24.04"
-    ssh_public_key_file: str = "~/.ssh/id_ed25519.pub"
+    ssh_public_key_file: str = ""        # empty = the key made by `a1hunter keygen` (kept in the state dir)
     availability_domains: list[str] = field(default_factory=list)  # empty = all
 
 
@@ -92,6 +92,11 @@ class Settings:
     @property
     def state_dir(self) -> Path:
         return Path(self.paths.state_dir).expanduser()
+
+    @property
+    def ssh_pub_path(self) -> Path:
+        f = self.target.ssh_public_key_file.strip()
+        return Path(f).expanduser() if f else self.state_dir / "ssh" / "oci-a1.pub"
 
 
 NUMBER_FIELDS = {"ocpus", "memory_gb", "a1_ocpu_limit", "a1_memory_gb_limit", "discovery_pace_seconds"}
@@ -160,8 +165,6 @@ def validate(s: Settings) -> list[str]:
     t, n, ent, w, o = s.target, s.network, s.entitlement, s.watch, s.oci
     if o.auth not in ("config_file", "instance_principal"):
         e.append("[oci] auth must be 'config_file' or 'instance_principal'")
-    if o.auth == "instance_principal" and not _is_ocid(o.tenancy_ocid):
-        e.append("[oci] tenancy_ocid is required (valid OCID) for instance_principal auth")
     if o.tenancy_ocid and not _is_ocid(o.tenancy_ocid):
         e.append("[oci] tenancy_ocid is not a valid OCID")
     if t.shape != A1_SHAPE:

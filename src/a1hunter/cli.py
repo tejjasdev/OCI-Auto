@@ -13,7 +13,7 @@ from pathlib import Path
 
 import oci
 
-from . import __version__, capacity, planner
+from . import __version__, capacity, planner, sshkeys
 from .capacity import Expected
 from .clock import Clock
 from .config import ConfigError, load
@@ -372,6 +372,28 @@ def cmd_stop(a) -> int:
     return 0
 
 
+def cmd_keygen(a) -> int:
+    """Make the SSH key pair for the new VM. The PRIVATE key is never printed (agent/terminal logs must not contain it)."""
+    ctx = Ctx(a, need_lock=False, readonly=True)
+    ctx.store.dir.mkdir(parents=True, exist_ok=True)
+    os.chmod(ctx.store.dir, 0o700)
+    try:
+        priv, pub = sshkeys.generate(ctx.settings.state_dir / "ssh", "oci-a1")
+    except FileExistsError as e:
+        out(f"Refusing to overwrite an existing key: {e}. Nothing changed. (Keep using it, or move it away yourself first.)")
+        return 1
+    out(f"SSH key pair created (type ed25519, supported by Oracle platform images).\n"
+        f"  public key : {pub}\n  private key: {priv}   (mode 0600, never printed)\n"
+        f"  fingerprint: {sshkeys.fingerprint(pub.read_text())}\n\n"
+        "NOW copy the private key to a safe place, from YOUR OWN computer (never through a chat/agent):\n"
+        f"  same user as the tool : scp <user>@<this-server>:{priv} ~/.ssh/oci-a1 && chmod 600 ~/.ssh/oci-a1\n"
+        f"  tool runs as a service user: ssh <user>@<this-server> 'sudo cat {priv}' > ~/.ssh/oci-a1 && chmod 600 ~/.ssh/oci-a1\n"
+        "Oracle cannot recover a lost private key (the only remedy would be a new VM). Never paste it into a chat or an agent.")
+    if ctx.settings.target.ssh_public_key_file.strip():
+        out(f"Note: [target] ssh_public_key_file points to {ctx.settings.target.ssh_public_key_file}, so the new key is NOT used until you set it to \"\" .")
+    return 0
+
+
 def cmd_disarm(a) -> int:
     """Emergency brake for a RUNNING watcher: it checks for this flag every loop and right before sending a launch."""
     ctx = Ctx(a, need_lock=False, readonly=True)
@@ -470,6 +492,7 @@ def main(argv=None) -> int:
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_status)
     sub.add_parser("stop", help="gracefully stop a running watcher").set_defaults(fn=cmd_stop)
+    sub.add_parser("keygen", help="generate the SSH key pair for the new VM (private key stays on this server, never printed)").set_defaults(fn=cmd_keygen)
     sub.add_parser("disarm", help="emergency brake: withdraw launch approval of a running watcher (it keeps watching)").set_defaults(fn=cmd_disarm)
     r = sub.add_parser("resume", help="clear a pause after YOU completed the manual action (does not arm)")
     r.add_argument("--ack-manual-action", action="store_true")

@@ -44,7 +44,7 @@ def classify_launch_error(e: BaseException) -> Outcome:
 
 def build_details(settings: Settings, disc: dict, ad: str, intent_id: str):
     t, n = settings.target, settings.network
-    key, err = planner.read_ssh_key(t.ssh_public_key_file)
+    key, err = planner.read_ssh_key(str(settings.ssh_pub_path))
     if err:
         raise ValueError(err)
     return M.LaunchInstanceDetails(
@@ -56,6 +56,32 @@ def build_details(settings: Settings, disc: dict, ad: str, intent_id: str):
         metadata={"ssh_authorized_keys": key},
         freeform_tags={"created-by": "oci-a1-hunter", "intent-id": intent_id},
     )
+
+
+class RequestMismatch(ValueError):
+    pass
+
+
+def assert_exact_request(details, settings: Settings, disc: dict) -> None:
+    """Last line of defence for 'exactly what I configured, not more, not less'. Raises RequestMismatch on ANY deviation."""
+    t, n = settings.target, settings.network
+    want = {
+        "shape": (details.shape, t.shape),
+        "ocpus": (float(details.shape_config.ocpus), float(t.ocpus)),
+        "memory_gb": (float(details.shape_config.memory_in_gbs), float(t.memory_gb)),
+        "boot_volume_gb": (details.source_details.boot_volume_size_in_gbs, t.boot_volume_gb),
+        "image_id": (details.source_details.image_id, disc["image"]["id"]),
+        "subnet_id": (details.create_vnic_details.subnet_id, n.subnet_id),
+        "compartment_id": (details.compartment_id, t.compartment_id),
+        "assign_public_ip": (bool(details.create_vnic_details.assign_public_ip), n.assign_public_ip),
+        "display_name": (details.display_name, t.display_name),
+        "nsg_ids": (sorted(details.create_vnic_details.nsg_ids or []), sorted(n.nsg_ids)),
+    }
+    diffs = [f"{k}: request has {a!r}, config says {b!r}" for k, (a, b) in want.items() if a != b]
+    if not (details.metadata or {}).get("ssh_authorized_keys"):
+        diffs.append("ssh_authorized_keys is empty")
+    if diffs:
+        raise RequestMismatch("; ".join(diffs))
 
 
 class Launcher:
@@ -106,6 +132,13 @@ class Launcher:
         # ---- build the request BEFORE persisting intent (a bug here must not leave a phantom 'uncertain' launch) ----
         intent_id, token = uuid.uuid4().hex, uuid.uuid4().hex
         details = build_details(self.s, disc, ad, intent_id)
+        try:
+            assert_exact_request(details, self.s, disc)
+        except RequestMismatch as e:
+            self.store.pause("refusing to send: the launch request would differ from your approved configuration",
+                             [str(e), "Nothing was launched. This should never happen; please report it."])
+            self.log("PAUSED: request/config mismatch")
+            return None
         now = self.store.clock.wall()
         intent = {"id": intent_id, "token": token, "ad": ad, "plan_hash": plan.plan_hash, "created_at": now,
                   "config": {"shape": self.s.target.shape, "ocpus": self.s.target.ocpus,
@@ -175,7 +208,10 @@ class Launcher:
             return None
         os_name = ((self.store.s["launch"].get("intent") or {}).get("config") or {}).get("image_os", "").lower()
         user = "ubuntu" if "ubuntu" in os_name else "opc" if "oracle" in os_name else "<user>"
-        return f"ssh -i <your-private-key> {user}@{public_ip}"
+        pub = self.s.ssh_pub_path
+        priv = pub.with_suffix("") if pub.suffix == ".pub" else None
+        key = str(priv) if priv and priv.exists() else "<your-private-key>"
+        return f"ssh -i {key} {user}@{public_ip}"
 
     # ---- verification & tracking ------------------------------------------------------------
     def find_tagged(self, intent_id: str):

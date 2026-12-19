@@ -3,7 +3,7 @@
 # Install (as root), after you have run 'plan' successfully as the a1hunter user:
 #   useradd --system --create-home --home-dir /var/lib/a1hunter --shell /usr/sbin/nologin a1hunter
 #   install -d -o a1hunter -g a1hunter -m 700 /var/lib/a1hunter/.oci     # put config + API key here (chmod 600 key)
-#   install -d -m 755 /opt/a1hunter && python3 -m venv /opt/a1hunter/.venv && /opt/a1hunter/.venv/bin/pip install -r requirements.lock . 
+#   (for the full, agent-friendly procedure including instance principals see AGENT_SETUP.md)
 #   install -d -m 750 -o root -g a1hunter /etc/a1hunter && cp config.toml /etc/a1hunter/config.toml   # state_dir = "/var/lib/a1hunter/state"
 #   cp deploy/a1hunter.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now a1hunter
 #
@@ -41,7 +41,6 @@ ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 RestrictNamespaces=yes
 LockPersonality=yes
-MemoryDenyWriteExecute=yes
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 CapabilityBoundingSet=
 SystemCallFilter=@system-service

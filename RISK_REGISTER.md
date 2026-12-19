@@ -36,3 +36,8 @@ L = likelihood, I = impact (H/M/L). "Residual" is what remains after the mitigat
 | R30 | Capacity never appears on a pure Free Tier tenancy | H | L | patient watcher; no aggressive retries; no upgrade by the tool | upgrading to Pay As You Go is *your* decision (Oracle says it widens capacity; usage above the free hours is billed) |
 | R31 | Oracle rules change after this verification (allowance, idle thresholds) | M | M | numbers come from *your* `[entitlement]`; Limits API cross-check at plan time and again just before launch | re-read Oracle's page when in doubt |
 | R32 | Oracle words an out-of-capacity error differently | L | L | unknown wording ⇒ UNCERTAIN ⇒ the tool stops and asks you (the safe direction) | manual `resolve` |
+| R33 | Private SSH key lost ⇒ the VM is unreachable (Oracle cannot recover it; a new VM means hunting capacity again) | M | H | key generated **before** launch; `plan` BLOCKs if the private half is missing; fingerprint + copy-it-off instructions | the user must actually copy it |
+| R34 | An AI agent leaks a key, or arms the launch without consent | L | H | `keygen` never prints the private key; `AGENT_SETUP.md` rules; arming needs the plan hash | an agent with root can still read the file |
+| R35 | The existing server is itself an A1 VM and eats the free allowance | M | M | counted automatically; `plan` shows the exact shortfall and refuses | the user must decide what to free |
+| R36 | Dynamic-group/policy propagation (~1 h) misread as a bug | M | L | documented in IAM guide + AGENT_SETUP | |
+| R37 | Request sent differs from the configuration ("a smaller VM") | L | H | `assert_exact_request` compares 10 fields against config right before sending; mismatch ⇒ pause, nothing sent | |

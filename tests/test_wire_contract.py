@@ -12,7 +12,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from a1hunter import capacity as cap
 from a1hunter.gate import ApiGate
 from a1hunter.launcher import build_details
-from tests.fakes import COMP, IMAGE, SUBNET, TEN, make_settings
+from tests.fakes import COMP, FAKE_PUB, IMAGE, SUBNET, TEN, make_settings
 
 AD = "Uocm:AP-MUMBAI-1-AD-1"
 
@@ -94,5 +94,5 @@ def test_launch_instance_request_matches_the_rest_api(server, compute, store, tm
         "shapeConfig": {"ocpus": 2.0, "memoryInGBs": 12.0},
         "sourceDetails": {"sourceType": "image", "imageId": IMAGE, "bootVolumeSizeInGBs": 140},
         "createVnicDetails": {"subnetId": SUBNET, "assignPublicIp": False},
-        "metadata": {"ssh_authorized_keys": "ssh-ed25519 AAAAC3Nza fake@test"},
+        "metadata": {"ssh_authorized_keys": FAKE_PUB},
         "freeformTags": {"created-by": "oci-a1-hunter", "intent-id": "intent123"}}
