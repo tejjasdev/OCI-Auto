@@ -8,7 +8,7 @@ from pathlib import Path
 
 import oci
 
-from . import inventory, network
+from . import inventory, network, sshkeys
 from .config import A1_SHAPE, Settings
 from .gate import ApiGate
 from .hostcheck import detect_host
@@ -37,6 +37,13 @@ def read_ssh_key(path: str) -> tuple[str | None, str | None]:
         return None, "ssh_public_key_file contains a PRIVATE key. Point it at the .pub file; never put private keys here."
     if not text.startswith(("ssh-", "ecdsa-", "sk-")):
         return None, "ssh_public_key_file does not look like an OpenSSH public key"
+    keys = [(n, ln.strip()) for n, ln in enumerate(text.splitlines(), 1) if ln.strip() and not ln.lstrip().startswith("#")]
+    if not keys:
+        return None, "ssh_public_key_file contains no key"
+    for n, line in keys:                      # a file may hold several keys; a broken one must not slip through
+        problem = sshkeys.validate_public_line(line)
+        if problem:
+            return None, f"ssh public key problem (line {n}): {problem}"
     return text, None
 
 
@@ -160,11 +167,28 @@ def discover(settings: Settings, clients, gate: ApiGate, image_id: str | None = 
         if not d["ads"]:
             add(BLOCK, "subnet_ad_mismatch", f"subnet lives only in {facts['subnet_ad']}, which is not in your AD selection", "Use a regional subnet or adjust availability_domains.")
 
-    key, err = read_ssh_key(t.ssh_public_key_file)
+    pub = settings.ssh_pub_path
+    key, err = read_ssh_key(str(pub))
     if err:
-        add(BLOCK, "ssh_key", err, "Fix ssh_public_key_file.")
+        add(BLOCK, "ssh_key", err, "Run 'a1hunter keygen' (or set [target] ssh_public_key_file to your own .pub file).")
+    priv = pub.with_suffix("") if pub.suffix == ".pub" else None
+    d["ssh"] = {"path": str(pub), "managed": pub.parent == settings.state_dir / "ssh",
+                "private_path": str(priv) if priv else None, "private_exists": bool(priv and priv.exists()),
+                "fingerprint": sshkeys.fingerprint(key) if key else None}
     d["ssh_key_sha256"] = hashlib.sha256(key.encode()).hexdigest() if key else None
     return d
+
+
+def ssh_state_token(settings: Settings) -> str:
+    """Local facts about the SSH key (content + whether the private half exists). They are re-read from disk, never from a
+    reused discovery, so fixing the key is seen by the very next 'plan'."""
+    pub = settings.ssh_pub_path
+    try:
+        content = hashlib.sha256(pub.read_bytes()).hexdigest()
+    except OSError:
+        content = None
+    priv = pub.with_suffix("") if pub.suffix == ".pub" else None
+    return f"{content}:{bool(priv and priv.exists())}"
 
 
 def inputs_hash(settings: Settings) -> str:
@@ -172,7 +196,7 @@ def inputs_hash(settings: Settings) -> str:
     t, n = settings.target, settings.network
     core = {"target": [t.compartment_id, t.shape, t.ocpus, t.memory_gb, t.boot_volume_gb, t.image_id, t.image_os,
                        t.image_os_version, t.ssh_public_key_file, sorted(t.availability_domains), t.display_name],
-            "network": [n.subnet_id, n.assign_public_ip, n.ssh_source_cidr, sorted(n.nsg_ids)], "oci": [settings.oci.auth, settings.oci.profile]}
+            "network": [n.subnet_id, n.assign_public_ip, n.ssh_source_cidr, sorted(n.nsg_ids)], "oci": [settings.oci.auth, settings.oci.profile], "ssh": ssh_state_token(settings)}
     return hashlib.sha256(json.dumps(core, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -198,6 +222,15 @@ def make_plan(settings: Settings, d: dict) -> Plan:
         add(BLOCK, "entitlement_unverified",
             "billing/entitlement not confirmed: [entitlement] account_type is 'unknown' or acknowledged=false",
             "Open OCI Console > Governance > Limits, Quotas and Usage and Billing; set the real account_type and your real allowance, then acknowledged=true. The tool cannot determine this reliably via API.")
+    ssh = d.get("ssh") or {}
+    if ssh.get("managed") and not ssh.get("private_exists"):
+        add(BLOCK, "ssh_private_missing", f"the generated public key {ssh['path']} has no private key next to it: nobody could log in to the new VM",
+            "Oracle cannot recover a lost private key. Restore the private key file, or delete the .pub and run 'a1hunter keygen' again.")
+    elif ssh.get("managed"):
+        add(INFO, "ssh_key_backup", f"SSH key made by this tool ({ssh['fingerprint']}); private key: {ssh['private_path']}. Oracle cannot recover a lost "
+            "private key (the only remedy is a NEW VM), so copy it off this server now (scp) and keep it safe.", "")
+    elif ssh.get("fingerprint"):
+        add(INFO, "ssh_key_user", f"SSH key {ssh['fingerprint']}: make sure you hold the matching private key — Oracle cannot recover it.", "")
     for c in inv["uninspectable"]:
         if c["id"] not in e.accepted_uninspectable:
             add(BLOCK, "uninspectable", f"cannot inspect compartment '{c['name']}' ({c['id']}): {c['why']}",

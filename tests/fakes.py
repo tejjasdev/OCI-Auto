@@ -8,6 +8,14 @@ import oci
 from a1hunter.config import Settings
 from tests.test_inventory_network import FakeNet
 
+def _fake_pub() -> str:
+    from cryptography.hazmat.primitives import serialization as s
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+    k = ed25519.Ed25519PrivateKey.generate().public_key()
+    return k.public_bytes(s.Encoding.OpenSSH, s.PublicFormat.OpenSSH).decode() + " fake@test"
+
+
+FAKE_PUB = _fake_pub()                    # a structurally valid (throwaway) public key
 TEN = "ocid1.tenancy.oc1..tenant"
 COMP = "ocid1.compartment.oc1..target"
 SUBNET = "ocid1.subnet.oc1..sub"
@@ -25,7 +33,7 @@ def svc(status, code="X", msg="m", headers=None):
 
 def make_settings(tmp_path, **over):
     key = tmp_path / "id.pub"
-    key.write_text("ssh-ed25519 AAAAC3Nza fake@test")
+    key.write_text(FAKE_PUB)
     s = Settings()
     s.oci.tenancy_ocid = TEN
     s.target.compartment_id = COMP

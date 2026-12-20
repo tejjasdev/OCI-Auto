@@ -8,7 +8,7 @@
 auth        = "config_file"        # "config_file" (laptop/Docker) or "instance_principal" (on an OCI VM, see IAM_POLICY_GUIDE.md)
 config_file = "~/.oci/config"
 profile     = "DEFAULT"
-tenancy_ocid = ""                  # optional for config_file; REQUIRED for instance_principal
+tenancy_ocid = ""                  # optional: with instance_principal the tenancy is read from the instance itself (if set, it must match)
 
 [target]                           # what to build
 display_name   = "my-a1-server"
@@ -21,7 +21,7 @@ home_region_only = true            # must stay true
 image_id         = ""              # optional: pin an aarch64 platform image OCID
 image_os         = "Canonical Ubuntu"
 image_os_version = "24.04"
-ssh_public_key_file = "~/.ssh/id_ed25519.pub"     # PUBLIC key only
+ssh_public_key_file = ""           # "" = use the key made by `a1hunter keygen` (private key stays on this server, 0600). Or point to YOUR .pub file.
 availability_domains = []          # empty = all ADs of the home region (round-robin)
 
 [network]                          # the tool REUSES an existing subnet. It never creates or edits network resources.

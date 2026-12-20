@@ -4,7 +4,7 @@ Watches for **exact** `VM.Standard.A1.Flex` capacity with Oracle's official *Com
 (one request per 5 minutes, globally) and — only if you explicitly arm it — makes **one** logical `LaunchInstance`
 for the configuration you approved. It never deletes, resizes, stops or edits anything that already exists.
 
-> **Status of verification (read this).** 176 automated tests pass (see `REVIEW.md` for the adversarial code review and mutation test) against mocks, an in-memory fake OCI and a real
+> **Status of verification (read this).** 225 automated tests pass (see `REVIEW.md` for the adversarial code review and mutation test) against mocks, an in-memory fake OCI and a real
 > SDK talking to a local fake HTTP server (to count actual requests). **It has never been run against a real OCI
 > account.** Response shapes come from the pinned SDK models, not from a live call. Your first `check` prints the raw
 > report fields so you can confirm them (see *Config echo*). Docker and Windows paths are unverified.
@@ -40,15 +40,23 @@ cp config.example.toml config.toml        # edit: compartment_id, subnet_id, ssh
    numbers **your tenancy shows**, then `acknowledged = true`. Oracle's current *Always Free Resources* page (checked 2026-12-18)
    says **2 OCPU / 12 GB of A1 and 200 GB of combined boot+block storage** (1,500 OCPU-hours and 9,000 GB-hours per month; older
    pages and many tutorials still say 4/24). Until you acknowledge, the tool refuses to launch.
-4. `a1hunter doctor` → local checks + **one** read-only call to prove authentication and measure clock skew.
-5. `a1hunter discover` → read-only inventory of *all* compartments (A1, volumes, image, subnet).
-6. `a1hunter plan` → human-readable plan, `[BLOCK]` items, exact shortfalls, and a **plan hash**.
+4. `a1hunter keygen` (once) → makes the SSH key pair for the new VM **on this server**; prints only the *path* and fingerprint, never the private key.
+   **Copy the private key to your own computer right now** (the command shows how) — Oracle cannot recover it. Skip this step only if you set `ssh_public_key_file` to your own `.pub`.
+5. `a1hunter doctor` → local checks + **one** read-only call to prove authentication and measure clock skew.
+6. `a1hunter discover` → read-only inventory of *all* compartments (A1, volumes, image, subnet).
+7. `a1hunter plan` → human-readable plan, `[BLOCK]` items, exact shortfalls, and a **plan hash**.
    Fix every `[BLOCK]` yourself (the tool never edits your network or resources). See `examples/example_output.txt`.
-7. `a1hunter check` → exactly one capacity report; shows the raw fields.
-8. `a1hunter watch` → watch-only monitoring (logs `AVAILABLE`, does nothing else).
-9. When you are ready to allow provisioning:
+8. `a1hunter check` → exactly one capacity report; shows the raw fields.
+9. `a1hunter watch` → watch-only monitoring (logs `AVAILABLE`, does nothing else).
+10. When you are ready to allow provisioning:
    `a1hunter watch --arm-launch` (type `ARM <hash>` after reading the plan) or
    `a1hunter watch --arm-launch --approve-plan-hash <hash>` (non-interactive).
+
+## SSH key (so you can log in to the VM later)
+Oracle never stores a private key for you ("without it the only remedy is a new instance"), and the API cannot generate one. So `a1hunter keygen` makes an
+Ed25519 pair **on the server running the tool** (platform images accept RSA/ECDSA/Ed25519) *before* any launch; the private half stays in
+`<state_dir>/ssh/oci-a1` (mode 0600) and is **never printed**; `plan` blocks launching if it is missing and shows the fingerprint. **Copy it to your own computer
+right after `keygen`** (the command prints how). Prefer your own key? Set `[target] ssh_public_key_file` to your `.pub`.
 
 ## Commands
 
@@ -60,6 +68,7 @@ cp config.example.toml config.toml        # edit: compartment_id, subnet_id, ssh
 | `watch` | 1 report per ≥ 5 min | no |
 | `watch --arm-launch` | + revalidation + ≤ 1 `LaunchInstance` per AVAILABLE | **creates the one approved VM** |
 | `status [--json]` | none (read-only: never writes state) | no |
+| `keygen` | none | no (writes a key pair **locally**; the private key is never printed) |
 | `stop` / `disarm` / `resume --ack-manual-action` | none | no (`disarm` withdraws launch approval of a running watcher; `resume` clears a pause, never arms) |
 | `resolve --found OCID \| --not-created` | ≤ 1 read | no |
 | `state-reset` | none | no (archives state, fresh cooldown, paused) |
@@ -107,7 +116,8 @@ tenancies Oracle states that exceeding the A1 allowance disables *all* A1 instan
 ## Deployment
 
 * **Laptop / any Linux box you control — recommended.** Credentials stay with you.
-* **Existing OCI VM:** `auth = "instance_principal"` needs a Dynamic Group + policy (`IAM_POLICY_GUIDE.md`); the host's own A1
+* **Existing OCI VM (your case) + an AI agent such as Hermes:** use `auth = "instance_principal"` (no key file on disk; the tenancy is read from the VM) and follow **`AGENT_SETUP.md`**
+  — a step-by-step procedure written for the agent, with rules it must obey (never print the private key, never arm without your explicit yes). The host's own A1 usage is counted automatically.
   usage is counted automatically (and the tool blocks if it can't see its own host in the inventory).
 * **Laptops that sleep:** on Linux suspend time counts as elapsed (no stretched waits); on macOS/Windows waits can be longer after sleep (never shorter).
 * **systemd:** `deploy/a1hunter.service` (hardened, no auto-restart on paused/auth errors). Watch-only by default.

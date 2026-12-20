@@ -15,14 +15,26 @@ MUT = [
  ("M10 status writes state again",                  "src/a1hunter/cli.py",      "ctx = Ctx(a, need_lock=False, readonly=True)      # read-only: a status call must never overwrite a running watcher's state", "ctx = Ctx(a, need_lock=False)"),
  ("M11 pinned image ignored at revalidation",       "src/a1hunter/launcher.py", 'image_id=approved.get("image_id"))', 'image_id=None)'),
  ("M12 destructive call sneaks in (static test)",   "src/a1hunter/launcher.py", "    def pause_uncertain(self, why: str) -> None:", "    def terminate_instance(self):\n        return self.c.compute.terminate_instance('x')\n\n    def pause_uncertain(self, why: str) -> None:"),
+
+ ("M13 exact-request guard disabled",               "src/a1hunter/launcher.py", "            assert_exact_request(details, self.s, disc)\n        except RequestMismatch as e:", "            pass\n        except RequestMismatch as e:"),
+ ("M14 keygen may overwrite an existing key",       "src/a1hunter/sshkeys.py",  ["        if p.exists():\n            raise FileExistsError(str(p))", "os.O_WRONLY | os.O_CREAT | os.O_EXCL"], ["        if False:\n            raise FileExistsError(str(p))", "os.O_WRONLY | os.O_CREAT | os.O_TRUNC"]),
+ ("M15 keygen prints the private key",              "src/a1hunter/cli.py",      '    out(f"SSH key pair created', '    out(priv.read_text())\n    out(f"SSH key pair created'),
+ ("M16 missing private key no longer blocks plan",  "src/a1hunter/planner.py",  'if ssh.get("managed") and not ssh.get("private_exists"):', 'if False:'),
+ ("M17 public-key structure check disabled",        "src/a1hunter/planner.py",  "        if problem:\n            return None,", "        if False:\n            return None,"),
+ ("M18 instance-principal tenancy mismatch ignored", "src/a1hunter/ocisetup.py", "        if settings.oci.tenancy_ocid and settings.oci.tenancy_ocid != tenancy:\n            raise ValueError(\"[oci] tenancy_ocid does not match the tenancy this instance belongs to\")", "        pass"),
+ ("M19 ssh state not part of the discovery-reuse key", "src/a1hunter/planner.py", ', "ssh": ssh_state_token(settings)}', "}"),
+ ("M20 only the first key of a multi-key file is checked", "src/a1hunter/planner.py", "    for n, line in keys:", "    for n, line in keys[:1]:"),
 ]
 caught = 0
 for name, rel, old, new in MUT:
     work = pathlib.Path("/tmp/mut"); shutil.rmtree(work, ignore_errors=True)
     shutil.copytree(SRC, work, ignore=shutil.ignore_patterns(".venv", ".git", "__pycache__", ".pytest_cache", "*.egg-info"))
     f = work / rel; s = f.read_text()
-    if old not in s: print(f"{name:55} !! pattern not found"); continue
-    f.write_text(s.replace(old, new, 1))
+    olds, news = (old, new) if isinstance(old, list) else ([old], [new])
+    if any(o not in s for o in olds): print(f"{name:55} !! pattern not found"); continue
+    for o, n in zip(olds, news):
+        s = s.replace(o, n, 1)
+    f.write_text(s)
     r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "--no-header", "-p", "no:cacheprovider", "tests"], cwd=work, capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(work/"src")})
     failed = r.returncode != 0
     caught += failed

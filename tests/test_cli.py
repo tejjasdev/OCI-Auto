@@ -4,12 +4,12 @@ import pytest
 
 from a1hunter import cli, planner
 from a1hunter.config import ConfigError, load, validate, Settings
-from tests.fakes import COMP, SUBNET, FakeOCI, make_settings
+from tests.fakes import COMP, FAKE_PUB, SUBNET, FakeOCI, make_settings
 
 
 def write_cfg(tmp_path, extra=""):
     key = tmp_path / "id.pub"
-    key.write_text("ssh-ed25519 AAAA x")
+    key.write_text(FAKE_PUB)
     p = tmp_path / "config.toml"
     p.write_text(f'''
 [target]
