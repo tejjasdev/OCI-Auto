@@ -84,7 +84,7 @@ def test_plan_shows_fingerprint_and_backup_reminder_for_the_generated_key(tmp_pa
     p = planner.make_plan(s, planner.discover(s, FakeOCI(clock), ApiGate(store, 1800)))
     info = [i for i in p.issues if i[1] == "ssh_key_backup"]
     assert info and "SHA256:" in info[0][2] and "cannot recover" in info[0][2].lower()
-    assert not p.blocked or "ssh_private_missing" not in {i[1] for i in p.issues}
+    assert "ssh_private_missing" not in {i[1] for i in p.issues}
 
 
 def test_success_hint_points_at_the_generated_private_key(tmp_path, store, clock):
@@ -247,3 +247,30 @@ def test_end_to_end_plan_is_blocked_without_the_private_key(cli_world):
     cli.main(["-c", str(w.cfg), "keygen"])
     (w.state / "ssh" / "oci-a1").unlink()                                              # someone deleted the private key
     assert cli.main(["-c", str(w.cfg), "plan"]) == 1
+
+
+# ------------------------------------------------------------------ 6. found in the PR review -----------------------------
+def test_plan_sees_a_repaired_ssh_key_immediately_instead_of_a_stale_discovery(cli_world):
+    """plan -> BLOCK (private key gone) -> restore key -> plan must be READY at once, not after the 10-minute reuse window."""
+    w = cli_world
+    cli.main(["-c", str(w.cfg), "keygen"])
+    priv = w.state / "ssh" / "oci-a1"
+    data = priv.read_bytes()
+    priv.unlink()
+    assert cli.main(["-c", str(w.cfg), "plan"]) == 1
+    fd = os.open(priv, os.O_WRONLY | os.O_CREAT, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    assert cli.main(["-c", str(w.cfg), "plan"]) == 0          # READY right away (a changed key state forces a fresh look)
+
+
+def test_every_key_in_a_multi_key_file_is_validated(tmp_path):
+    from a1hunter import sshkeys
+    sshkeys.generate(tmp_path, "a"); sshkeys.generate(tmp_path, "b")
+    a, b = (tmp_path / "a.pub").read_text().strip(), (tmp_path / "b.pub").read_text().strip()
+    both = tmp_path / "both.pub"
+    both.write_text(a + "\n" + b + "\n")
+    assert planner.read_ssh_key(str(both))[1] is None                                  # two good keys: fine
+    both.write_text(a + "\nssh-ed25519 AAAAC3Nza truncated\n")
+    err = planner.read_ssh_key(str(both))[1]
+    assert err and "line 2" in err                                                      # the broken one is named

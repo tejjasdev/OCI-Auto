@@ -37,9 +37,13 @@ def read_ssh_key(path: str) -> tuple[str | None, str | None]:
         return None, "ssh_public_key_file contains a PRIVATE key. Point it at the .pub file; never put private keys here."
     if not text.startswith(("ssh-", "ecdsa-", "sk-")):
         return None, "ssh_public_key_file does not look like an OpenSSH public key"
-    problem = sshkeys.validate_public_line(text)
-    if problem:
-        return None, f"ssh public key problem: {problem}"
+    keys = [(n, ln.strip()) for n, ln in enumerate(text.splitlines(), 1) if ln.strip() and not ln.lstrip().startswith("#")]
+    if not keys:
+        return None, "ssh_public_key_file contains no key"
+    for n, line in keys:                      # a file may hold several keys; a broken one must not slip through
+        problem = sshkeys.validate_public_line(line)
+        if problem:
+            return None, f"ssh public key problem (line {n}): {problem}"
     return text, None
 
 
@@ -175,12 +179,24 @@ def discover(settings: Settings, clients, gate: ApiGate, image_id: str | None = 
     return d
 
 
+def ssh_state_token(settings: Settings) -> str:
+    """Local facts about the SSH key (content + whether the private half exists). They are re-read from disk, never from a
+    reused discovery, so fixing the key is seen by the very next 'plan'."""
+    pub = settings.ssh_pub_path
+    try:
+        content = hashlib.sha256(pub.read_bytes()).hexdigest()
+    except OSError:
+        content = None
+    priv = pub.with_suffix("") if pub.suffix == ".pub" else None
+    return f"{content}:{bool(priv and priv.exists())}"
+
+
 def inputs_hash(settings: Settings) -> str:
     """Everything that changes what OCI must be asked (not the entitlement/watch numbers). Lets 'plan' reuse a fresh discovery."""
     t, n = settings.target, settings.network
     core = {"target": [t.compartment_id, t.shape, t.ocpus, t.memory_gb, t.boot_volume_gb, t.image_id, t.image_os,
                        t.image_os_version, t.ssh_public_key_file, sorted(t.availability_domains), t.display_name],
-            "network": [n.subnet_id, n.assign_public_ip, n.ssh_source_cidr, sorted(n.nsg_ids)], "oci": [settings.oci.auth, settings.oci.profile]}
+            "network": [n.subnet_id, n.assign_public_ip, n.ssh_source_cidr, sorted(n.nsg_ids)], "oci": [settings.oci.auth, settings.oci.profile], "ssh": ssh_state_token(settings)}
     return hashlib.sha256(json.dumps(core, sort_keys=True).encode()).hexdigest()[:16]
 
 

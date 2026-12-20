@@ -4,7 +4,7 @@ Watches for **exact** `VM.Standard.A1.Flex` capacity with Oracle's official *Com
 (one request per 5 minutes, globally) and — only if you explicitly arm it — makes **one** logical `LaunchInstance`
 for the configuration you approved. It never deletes, resizes, stops or edits anything that already exists.
 
-> **Status of verification (read this).** 223 automated tests pass (see `REVIEW.md` for the adversarial code review and mutation test) against mocks, an in-memory fake OCI and a real
+> **Status of verification (read this).** 225 automated tests pass (see `REVIEW.md` for the adversarial code review and mutation test) against mocks, an in-memory fake OCI and a real
 > SDK talking to a local fake HTTP server (to count actual requests). **It has never been run against a real OCI
 > account.** Response shapes come from the pinned SDK models, not from a live call. Your first `check` prints the raw
 > report fields so you can confirm them (see *Config echo*). Docker and Windows paths are unverified.
@@ -40,13 +40,15 @@ cp config.example.toml config.toml        # edit: compartment_id, subnet_id, ssh
    numbers **your tenancy shows**, then `acknowledged = true`. Oracle's current *Always Free Resources* page (checked 2026-12-18)
    says **2 OCPU / 12 GB of A1 and 200 GB of combined boot+block storage** (1,500 OCPU-hours and 9,000 GB-hours per month; older
    pages and many tutorials still say 4/24). Until you acknowledge, the tool refuses to launch.
-4. `a1hunter doctor` → local checks + **one** read-only call to prove authentication and measure clock skew.
-5. `a1hunter discover` → read-only inventory of *all* compartments (A1, volumes, image, subnet).
-6. `a1hunter plan` → human-readable plan, `[BLOCK]` items, exact shortfalls, and a **plan hash**.
+4. `a1hunter keygen` (once) → makes the SSH key pair for the new VM **on this server**; prints only the *path* and fingerprint, never the private key.
+   **Copy the private key to your own computer right now** (the command shows how) — Oracle cannot recover it. Skip this step only if you set `ssh_public_key_file` to your own `.pub`.
+5. `a1hunter doctor` → local checks + **one** read-only call to prove authentication and measure clock skew.
+6. `a1hunter discover` → read-only inventory of *all* compartments (A1, volumes, image, subnet).
+7. `a1hunter plan` → human-readable plan, `[BLOCK]` items, exact shortfalls, and a **plan hash**.
    Fix every `[BLOCK]` yourself (the tool never edits your network or resources). See `examples/example_output.txt`.
-7. `a1hunter check` → exactly one capacity report; shows the raw fields.
-8. `a1hunter watch` → watch-only monitoring (logs `AVAILABLE`, does nothing else).
-9. When you are ready to allow provisioning:
+8. `a1hunter check` → exactly one capacity report; shows the raw fields.
+9. `a1hunter watch` → watch-only monitoring (logs `AVAILABLE`, does nothing else).
+10. When you are ready to allow provisioning:
    `a1hunter watch --arm-launch` (type `ARM <hash>` after reading the plan) or
    `a1hunter watch --arm-launch --approve-plan-hash <hash>` (non-interactive).
 

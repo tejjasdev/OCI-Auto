@@ -29,6 +29,7 @@ For a watch-only trial the LaunchInstance statements can be omitted.
 sudo useradd --system --create-home --home-dir /var/lib/a1hunter --shell /usr/sbin/nologin a1hunter
 sudo install -d -m 755 /opt/a1hunter
 sudo git clone https://github.com/tejjasdev/OCI-Auto.git /opt/a1hunter/src      # or copy the project there
+git -C /opt/a1hunter/src log -1 --format='%H %an %s'    # show this to the user: it must be the commit they reviewed and merged
 sudo python3 -m venv /opt/a1hunter/.venv
 sudo /opt/a1hunter/.venv/bin/pip install -r /opt/a1hunter/src/requirements.lock
 sudo /opt/a1hunter/.venv/bin/pip install --no-deps /opt/a1hunter/src
@@ -80,6 +81,7 @@ Expect one line per ≥5 minutes (`OUT_OF_HOST_CAPACITY` is normal). If it says 
 1. `$A plan` again → show it → user says yes → note the PLAN HASH.
 2. `sudo systemctl edit --full a1hunter` → change `ExecStart=… watch` to `ExecStart=… watch --arm-launch --approve-plan-hash <HASH>` → `sudo systemctl restart a1hunter`.
 3. `$A status` must say `launch armed: True`.
+4. Do **not** run `$A plan` again while armed unless the user wants to re-approve: it re-reads OCI and may produce a new hash (e.g. a newer image) that no longer matches the one in `ExecStart`.
 Emergency brake any time: `$A disarm` (withdraw approval, keep watching) or `sudo systemctl stop a1hunter`.
 
 ## 7. When it succeeds

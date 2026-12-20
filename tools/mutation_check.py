@@ -20,8 +20,10 @@ MUT = [
  ("M14 keygen may overwrite an existing key",       "src/a1hunter/sshkeys.py",  ["        if p.exists():\n            raise FileExistsError(str(p))", "os.O_WRONLY | os.O_CREAT | os.O_EXCL"], ["        if False:\n            raise FileExistsError(str(p))", "os.O_WRONLY | os.O_CREAT | os.O_TRUNC"]),
  ("M15 keygen prints the private key",              "src/a1hunter/cli.py",      '    out(f"SSH key pair created', '    out(priv.read_text())\n    out(f"SSH key pair created'),
  ("M16 missing private key no longer blocks plan",  "src/a1hunter/planner.py",  'if ssh.get("managed") and not ssh.get("private_exists"):', 'if False:'),
- ("M17 public-key structure check disabled",        "src/a1hunter/planner.py",  "    if problem:\n        return None,", "    if False:\n        return None,"),
+ ("M17 public-key structure check disabled",        "src/a1hunter/planner.py",  "        if problem:\n            return None,", "        if False:\n            return None,"),
  ("M18 instance-principal tenancy mismatch ignored", "src/a1hunter/ocisetup.py", "        if settings.oci.tenancy_ocid and settings.oci.tenancy_ocid != tenancy:\n            raise ValueError(\"[oci] tenancy_ocid does not match the tenancy this instance belongs to\")", "        pass"),
+ ("M19 ssh state not part of the discovery-reuse key", "src/a1hunter/planner.py", ', "ssh": ssh_state_token(settings)}', "}"),
+ ("M20 only the first key of a multi-key file is checked", "src/a1hunter/planner.py", "    for n, line in keys:", "    for n, line in keys[:1]:"),
 ]
 caught = 0
 for name, rel, old, new in MUT:
